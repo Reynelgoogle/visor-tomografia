@@ -1,4 +1,9 @@
-import type { ColorMapId, TransferPreset3DId } from '../types/dicom';
+import type {
+  ColorMapId,
+  TransferPreset3DId,
+  VolumeData,
+  WindowPresetItem
+} from '../types/dicom';
 
 export interface WindowPreset {
   id: string;
@@ -8,16 +13,69 @@ export interface WindowPreset {
 }
 
 export const WINDOW_PRESETS: WindowPreset[] = [
-  { id: 'brain', label: 'Cerebro', ww: 80, wl: 40 },
-  { id: 'stroke', label: 'ACV', ww: 40, wl: 40 },
-  { id: 'subdural', label: 'Subdural', ww: 200, wl: 75 },
-  { id: 'soft', label: 'Tejido blando', ww: 350, wl: 50 },
+  { id: 'lung', label: 'Pulmón', ww: 1500, wl: -600 },
+  { id: 'mediastinum', label: 'Mediastino', ww: 350, wl: 40 },
   { id: 'abdomen', label: 'Abdomen', ww: 400, wl: 60 },
   { id: 'liver', label: 'Hígado', ww: 150, wl: 60 },
-  { id: 'angio', label: 'Angio', ww: 600, wl: 180 },
   { id: 'bone', label: 'Hueso', ww: 1800, wl: 400 },
-  { id: 'lung', label: 'Pulmón', ww: 1500, wl: -600 }
+  { id: 'brain', label: 'Cerebro', ww: 80, wl: 40 },
+  { id: 'soft', label: 'Partes blandas', ww: 350, wl: 50 },
+  { id: 'angio', label: 'Angio', ww: 600, wl: 180 },
+  { id: 'subdural', label: 'Subdural', ww: 200, wl: 75 },
+  { id: 'stroke', label: 'ACV', ww: 40, wl: 40 }
 ];
+
+const CUSTOM_WL_STORAGE_KEY = 'visor_tomografia_custom_wl_v1';
+
+export function loadCustomWindowPresets(): WindowPresetItem[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_WL_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (p): p is WindowPresetItem =>
+          p &&
+          typeof p.id === 'string' &&
+          typeof p.label === 'string' &&
+          p.label.trim().length > 0 &&
+          typeof p.ww === 'number' &&
+          Number.isFinite(p.ww) &&
+          p.ww >= 1 &&
+          typeof p.wl === 'number' &&
+          Number.isFinite(p.wl)
+      )
+      .map((p) => ({
+        id: p.id,
+        label: p.label.trim().slice(0, 28),
+        ww: Math.round(p.ww),
+        wl: Math.round(p.wl),
+        isCustom: true
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomWindowPresets(presets: WindowPresetItem[]): void {
+  try {
+    window.localStorage.setItem(CUSTOM_WL_STORAGE_KEY, JSON.stringify(presets));
+  } catch {
+    // Ignore restricted storage contexts
+  }
+}
+
+export function mergeWindowPresets(custom: WindowPresetItem[]): WindowPresetItem[] {
+  const map = new Map<string, WindowPresetItem>();
+  for (const base of WINDOW_PRESETS) {
+    map.set(base.id, { ...base, isCustom: false });
+  }
+  for (const c of custom) {
+    map.set(c.id, { ...c, isCustom: true });
+  }
+  return Array.from(map.values());
+}
 
 export const COLORMAP_OPTIONS: Array<{ id: ColorMapId; label: string }> = [
   { id: 'gray', label: 'Grises' },
@@ -253,23 +311,53 @@ export const VOLUME_HU_MIN = -1024;
 export const VOLUME_HU_MAX = 1800;
 export const VOLUME_HU_RANGE = VOLUME_HU_MAX - VOLUME_HU_MIN;
 
+/**
+ * Computes the dynamic intensity normalization range for 3D GPU texture packing.
+ * - For CT: preserves standard air floor (-1024 HU) and expands upper bound up to 4096 HU
+ *   so dense renal calculi, cortical bone, contrast, and implants do not clip at 1800 HU.
+ * - For non-CT (MR, PT, CR, DX, US): maps the actual study min..max range directly.
+ */
+export function getVolumeGpuRange(volume: VolumeData): {
+  min: number;
+  max: number;
+  range: number;
+  isCT: boolean;
+} {
+  const mod = (volume.meta.modality || 'CT').toUpperCase();
+  const isCT = mod === 'CT';
+  if (isCT) {
+    const min = -1024;
+    const max = Math.max(1800, Math.min(4096, Math.ceil(volume.huMax / 200) * 200));
+    return { min, max, range: max - min, isCT: true };
+  }
+  const min = Number.isFinite(volume.huMin) ? volume.huMin : 0;
+  const maxRaw = Number.isFinite(volume.huMax) ? volume.huMax : min + 1000;
+  const max = maxRaw > min ? maxRaw : min + 1;
+  return { min, max, range: max - min, isCT: false };
+}
+
 export function buildTransferTextureData(
   presetId: TransferPreset3DId,
   thresholdHU: number,
-  contrastScale = 1
+  contrastScale = 1,
+  huMin = VOLUME_HU_MIN,
+  huMax = VOLUME_HU_MAX
 ): Uint8Array {
   const size = TRANSFER_LUT_SIZE;
   const out = new Uint8Array(size * 4);
   const preset = TRANSFER_PRESETS_3D.find((p) => p.id === presetId) ?? TRANSFER_PRESETS_3D[0];
   const scale = Math.max(0.25, Math.min(3, contrastScale));
+  const range = Math.max(1, huMax - huMin);
 
   if (presetId === 'manual') {
     const center = thresholdHU;
-    const width = 260 / scale;
+    const width = Math.max(10, (range * 0.092) / scale);
     for (let i = 0; i < size; i++) {
-      const hu = VOLUME_HU_MIN + (i / (size - 1)) * VOLUME_HU_RANGE;
+      const hu = huMin + (i / (size - 1)) * range;
       const a = Math.max(0, Math.min(1, (hu - center) / width));
-      let r = 182, g = 96, b = 82;
+      let r = 182,
+        g = 96,
+        b = 82;
       if (hu > center + width * 0.45) {
         const f = Math.min(1, (hu - (center + width * 0.45)) / (width * 1.4));
         r = Math.round(198 + f * 55);
@@ -285,13 +373,14 @@ export function buildTransferTextureData(
   }
 
   const stops = preset.stops;
-  const shift = thresholdHU - preset.defaultThreshold;
 
   for (let i = 0; i < size; i++) {
-    const rawHu = VOLUME_HU_MIN + (i / (size - 1)) * VOLUME_HU_RANGE;
-    // Apply threshold shift & contrast expansion around the preset anchor
+    const rawHu = huMin + (i / (size - 1)) * range;
     const hu = preset.defaultThreshold + (rawHu - thresholdHU) * scale;
-    let r = 0, g = 0, b = 0, a = 0;
+    let r = 0,
+      g = 0,
+      b = 0,
+      a = 0;
 
     if (hu <= stops[0][0]) {
       [, r, g, b, a] = stops[0];
@@ -311,7 +400,6 @@ export function buildTransferTextureData(
         }
       }
     }
-    void shift;
     out[i * 4] = Math.max(0, Math.min(255, Math.round(r)));
     out[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(g)));
     out[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(b)));
@@ -329,5 +417,6 @@ export function tissueNameFromHU(hu: number): string {
   if (hu < 140) return 'Sangre / Órgano vascularizado';
   if (hu < 380) return 'Contraste vascular / Calcificación';
   if (hu < 700) return 'Hueso trabecular';
-  return 'Hueso cortical denso';
+  if (hu < 1600) return 'Hueso cortical / Litiasis densa';
+  return 'Ultra-denso / Metal';
 }

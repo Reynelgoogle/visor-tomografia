@@ -1,6 +1,7 @@
 import type {
   Camera3DState,
   ClipBox,
+  Plane2D,
   SegmentItem,
   SegmentPresetId,
   VolumeData
@@ -39,6 +40,36 @@ export interface SegmentPresetConfig {
 
 export const SEGMENT_PRESETS: SegmentPresetConfig[] = [
   {
+    id: 'calculus',
+    label: 'Litiasis',
+    defaultName: 'Cálculo / Litiasis',
+    toleranceHU: 180,
+    minHU: 180,
+    maxHU: 3500,
+    defaultRadiusMm: 45,
+    defaultColor: '#FACC15'
+  },
+  {
+    id: 'organ',
+    label: 'Víscera',
+    defaultName: 'Órgano / Riñón',
+    toleranceHU: 28,
+    minHU: -15,
+    maxHU: 220,
+    defaultRadiusMm: 70,
+    defaultColor: '#F59E0B'
+  },
+  {
+    id: 'bladder',
+    label: 'Vejiga',
+    defaultName: 'Vejiga / Líquido',
+    toleranceHU: 24,
+    minHU: -20,
+    maxHU: 80,
+    defaultRadiusMm: 95,
+    defaultColor: '#38BDF8'
+  },
+  {
     id: 'vascular',
     label: 'Vascular',
     defaultName: 'Vaso / Contraste',
@@ -54,19 +85,9 @@ export const SEGMENT_PRESETS: SegmentPresetConfig[] = [
     defaultName: 'Estructura ósea',
     toleranceHU: 160,
     minHU: 200,
-    maxHU: 2800,
+    maxHU: 3200,
     defaultRadiusMm: 250,
     defaultColor: '#E7DCC6'
-  },
-  {
-    id: 'organ',
-    label: 'Víscera',
-    defaultName: 'Órgano / Riñón',
-    toleranceHU: 28,
-    minHU: -15,
-    maxHU: 220,
-    defaultRadiusMm: 70,
-    defaultColor: '#F59E0B'
   },
   {
     id: 'digestive',
@@ -86,7 +107,7 @@ export const SEGMENT_PRESETS: SegmentPresetConfig[] = [
     minHU: -990,
     maxHU: -320,
     defaultRadiusMm: 250,
-    defaultColor: '#38BDF8'
+    defaultColor: '#60A5FA'
   },
   {
     id: 'custom',
@@ -94,7 +115,7 @@ export const SEGMENT_PRESETS: SegmentPresetConfig[] = [
     defaultName: 'Región',
     toleranceHU: 45,
     minHU: -1024,
-    maxHU: 3000,
+    maxHU: 4000,
     defaultRadiusMm: 120,
     defaultColor: '#A855F7'
   }
@@ -103,12 +124,12 @@ export const SEGMENT_PRESETS: SegmentPresetConfig[] = [
 export const SEGMENT_PALETTE = [
   '#EF4444',
   '#F59E0B',
+  '#FACC15',
   '#22C55E',
   '#38BDF8',
   '#A855F7',
   '#EC4899',
   '#14B8A6',
-  '#EAB308',
   '#60A5FA',
   '#FB7185'
 ];
@@ -122,7 +143,7 @@ export function hexToRgb(hex: string): [number, number, number] {
 
 /**
  * Lazily allocates a compact 3D mask (capped at ~4.5M voxels, ~4.5 MB)
- * so region growing and 3D lasso sculpting run in tens of milliseconds
+ * so region growing, thresholding, brushing, and 3D lasso sculpting run quickly
  * even on full 512x512x500 hospital CT series.
  */
 export function createSegmentationMask(volume: VolumeData): SegmentationMask {
@@ -169,17 +190,21 @@ export interface RegionGrowParams {
   maxRadiusMm: number; // >= 250 means unlimited
 }
 
-export interface RegionGrowResult {
+export interface SegmentStatsResult {
   voxelCount: number;
   volumeMl: number;
   meanHU: number;
+  maxHU: number;
+}
+
+export interface RegionGrowResult extends SegmentStatsResult {
   seedHU: number;
   capped: boolean;
 }
 
 /**
  * Fast 6-connected 3D BFS region growing operating on the compact mask grid
- * using typed-array flat queue and bitset visited array (zero JS allocations per voxel).
+ * using typed-array flat queue and bitset visited array.
  */
 export function runRegionGrowing3D(
   volume: VolumeData,
@@ -202,7 +227,6 @@ export function runRegionGrowing3D(
   const vNx = volume.nx;
   const vNxy = volume.nx * volume.ny;
 
-  // Estimate seed HU as a small local average? Use exact seed so clicks on thin vessels work reliably.
   const seedVolIdx = mapZ[sz] * vNxy + mapY[sy] * vNx + mapX[sx];
   const seedHU = volData[seedVolIdx];
 
@@ -215,7 +239,6 @@ export function runRegionGrowing3D(
   const spzMask = (volume.nz * volume.spz) / nz;
   const voxelVolMl = (spxMask * spyMask * spzMask) / 1000;
 
-  // If seed itself falls outside preset clamps, still anchor around seedHU +- tolerance
   const useLo = seedHU < params.minHU || seedHU > params.maxHU ? seedHU - params.toleranceHU : lo;
   const useHi = seedHU < params.minHU || seedHU > params.maxHU ? seedHU + params.toleranceHU : hi;
 
@@ -224,10 +247,9 @@ export function runRegionGrowing3D(
 
   const startIdx = sz * nxy + sy * nx + sx;
   if ((maskData[startIdx] & MASK_ERASED_BIT) !== 0) {
-    return { voxelCount: 0, volumeMl: 0, meanHU: seedHU, seedHU, capped: false };
+    return { voxelCount: 0, volumeMl: 0, meanHU: seedHU, maxHU: seedHU, seedHU, capped: false };
   }
 
-  // Soft cap to guarantee snappy response even if tolerance floods entire background air
   const maxGrowVoxels = Math.min(total, 1_400_000);
   const visited = new Uint8Array((total + 7) >> 3);
   const queue = new Int32Array(Math.min(total, maxGrowVoxels + 8));
@@ -239,6 +261,7 @@ export function runRegionGrowing3D(
 
   let count = 0;
   let huSum = 0;
+  let huMax = -Infinity;
   let capped = false;
 
   while (head < tail) {
@@ -252,13 +275,13 @@ export function runRegionGrowing3D(
     maskData[idx] = (maskData[idx] & MASK_ERASED_BIT) | segId;
     count++;
     huSum += hu;
+    if (hu > huMax) huMax = hu;
 
     if (count >= maxGrowVoxels) {
       capped = true;
       break;
     }
 
-    // Inline 6-neighbor push helper
     const tryPush = (nxIdx: number, nxx: number, nyy: number, nzz: number) => {
       const byte = nxIdx >> 3;
       const bit = 1 << (nxIdx & 7);
@@ -295,9 +318,509 @@ export function runRegionGrowing3D(
     voxelCount: count,
     volumeMl: count * voxelVolMl,
     meanHU: count > 0 ? huSum / count : seedHU,
+    maxHU: Number.isFinite(huMax) ? huMax : seedHU,
     seedHU,
     capped
   };
+}
+
+/**
+ * 3D HU threshold segmentation constrained to the active ClipBox and non-erased voxels.
+ */
+export function runThresholdSegmentation3D(
+  volume: VolumeData,
+  mask: SegmentationMask,
+  segmentId: number,
+  minHU: number,
+  maxHU: number,
+  clipBox: ClipBox
+): SegmentStatsResult {
+  const { nx, ny, nz, data: maskData } = mask;
+  const nxy = nx * ny;
+  const segId = segmentId & MASK_SEG_BITS;
+  const lo = Math.min(minHU, maxHU);
+  const hi = Math.max(minHU, maxHU);
+
+  const mapX = buildCoordMap(nx, volume.nx);
+  const mapY = buildCoordMap(ny, volume.ny);
+  const mapZ = buildCoordMap(nz, volume.nz);
+  const volData = volume.data;
+  const vNx = volume.nx;
+  const vNxy = volume.nx * volume.ny;
+
+  const x0 = Math.max(0, Math.floor(clipBox.xMin * nx));
+  const x1 = Math.min(nx, Math.ceil(clipBox.xMax * nx));
+  const y0 = Math.max(0, Math.floor(clipBox.yMin * ny));
+  const y1 = Math.min(ny, Math.ceil(clipBox.yMax * ny));
+  const z0 = Math.max(0, Math.floor(clipBox.zMin * nz));
+  const z1 = Math.min(nz, Math.ceil(clipBox.zMax * nz));
+
+  let count = 0;
+  let huSum = 0;
+  let huMax = -Infinity;
+
+  for (let z = z0; z < z1; z++) {
+    const vzBase = mapZ[z] * vNxy;
+    const mzBase = z * nxy;
+    for (let y = y0; y < y1; y++) {
+      const vyBase = vzBase + mapY[y] * vNx;
+      const myBase = mzBase + y * nx;
+      for (let x = x0; x < x1; x++) {
+        const mIdx = myBase + x;
+        if ((maskData[mIdx] & MASK_ERASED_BIT) !== 0) continue;
+        const hu = volData[vyBase + mapX[x]];
+        if (hu >= lo && hu <= hi) {
+          maskData[mIdx] = (maskData[mIdx] & MASK_ERASED_BIT) | segId;
+          count++;
+          huSum += hu;
+          if (hu > huMax) huMax = hu;
+        }
+      }
+    }
+  }
+
+  const spxMask = (volume.nx * volume.spx) / nx;
+  const spyMask = (volume.ny * volume.spy) / ny;
+  const spzMask = (volume.nz * volume.spz) / nz;
+  const voxelVolMl = (spxMask * spyMask * spzMask) / 1000;
+
+  if (count > 0) mask.version++;
+  return {
+    voxelCount: count,
+    volumeMl: count * voxelVolMl,
+    meanHU: count > 0 ? huSum / count : 0,
+    maxHU: Number.isFinite(huMax) ? huMax : 0
+  };
+}
+
+/**
+ * 2D manual circular brush / eraser painting directly into the 3D segmentation mask.
+ */
+export function paintMaskBrush2D(
+  volume: VolumeData,
+  mask: SegmentationMask,
+  plane: Plane2D,
+  sliceIdx: number,
+  u: number,
+  v: number,
+  radiusMm: number,
+  segmentId: number,
+  erase: boolean
+): number {
+  const { nx, ny, nz, data: maskData } = mask;
+  const nxy = nx * ny;
+  const segId = segmentId & MASK_SEG_BITS;
+  const spxMask = (volume.nx * volume.spx) / nx;
+  const spyMask = (volume.ny * volume.spy) / ny;
+  const spzMask = (volume.nz * volume.spz) / nz;
+  const r2 = Math.max(0.5, radiusMm) * Math.max(0.5, radiusMm);
+  let changed = 0;
+
+  const paintCell = (idx: number) => {
+    const cur = maskData[idx];
+    const erasedBit = cur & MASK_ERASED_BIT;
+    if (erase) {
+      if ((cur & MASK_SEG_BITS) === segId || segId === 0) {
+        if ((cur & MASK_SEG_BITS) !== 0) {
+          maskData[idx] = erasedBit;
+          changed++;
+        }
+      }
+    } else if ((cur & MASK_SEG_BITS) !== segId) {
+      maskData[idx] = erasedBit | segId;
+      changed++;
+    }
+  };
+
+  if (plane === 'axial') {
+    const mz = Math.max(0, Math.min(nz - 1, Math.floor((sliceIdx + 0.5) * (nz / volume.nz))));
+    const cx = (u + 0.5) * (nx / volume.nx);
+    const cy = (v + 0.5) * (ny / volume.ny);
+    const rx = Math.ceil(radiusMm / spxMask);
+    const ry = Math.ceil(radiusMm / spyMask);
+    const x0 = Math.max(0, Math.floor(cx - rx));
+    const x1 = Math.min(nx - 1, Math.ceil(cx + rx));
+    const y0 = Math.max(0, Math.floor(cy - ry));
+    const y1 = Math.min(ny - 1, Math.ceil(cy + ry));
+    const zBase = mz * nxy;
+    for (let y = y0; y <= y1; y++) {
+      const dy = (y + 0.5 - cy) * spyMask;
+      const dy2 = dy * dy;
+      const row = zBase + y * nx;
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x + 0.5 - cx) * spxMask;
+        if (dx * dx + dy2 <= r2) paintCell(row + x);
+      }
+    }
+  } else if (plane === 'coronal') {
+    const my = Math.max(0, Math.min(ny - 1, Math.floor((sliceIdx + 0.5) * (ny / volume.ny))));
+    const cx = (u + 0.5) * (nx / volume.nx);
+    const volZ = volume.nz - 1 - v;
+    const cz = (volZ + 0.5) * (nz / volume.nz);
+    const rx = Math.ceil(radiusMm / spxMask);
+    const rz = Math.ceil(radiusMm / spzMask);
+    const x0 = Math.max(0, Math.floor(cx - rx));
+    const x1 = Math.min(nx - 1, Math.ceil(cx + rx));
+    const z0 = Math.max(0, Math.floor(cz - rz));
+    const z1 = Math.min(nz - 1, Math.ceil(cz + rz));
+    for (let z = z0; z <= z1; z++) {
+      const dz = (z + 0.5 - cz) * spzMask;
+      const dz2 = dz * dz;
+      const row = z * nxy + my * nx;
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x + 0.5 - cx) * spxMask;
+        if (dx * dx + dz2 <= r2) paintCell(row + x);
+      }
+    }
+  } else {
+    const mx = Math.max(0, Math.min(nx - 1, Math.floor((sliceIdx + 0.5) * (nx / volume.nx))));
+    const cy = (u + 0.5) * (ny / volume.ny);
+    const volZ = volume.nz - 1 - v;
+    const cz = (volZ + 0.5) * (nz / volume.nz);
+    const ry = Math.ceil(radiusMm / spyMask);
+    const rz = Math.ceil(radiusMm / spzMask);
+    const y0 = Math.max(0, Math.floor(cy - ry));
+    const y1 = Math.min(ny - 1, Math.ceil(cy + ry));
+    const z0 = Math.max(0, Math.floor(cz - rz));
+    const z1 = Math.min(nz - 1, Math.ceil(cz + rz));
+    for (let z = z0; z <= z1; z++) {
+      const dz = (z + 0.5 - cz) * spzMask;
+      const dz2 = dz * dz;
+      const zBase = z * nxy + mx;
+      for (let y = y0; y <= y1; y++) {
+        const dy = (y + 0.5 - cy) * spyMask;
+        if (dy * dy + dz2 <= r2) paintCell(zBase + y * nx);
+      }
+    }
+  }
+
+  if (changed > 0) mask.version++;
+  return changed;
+}
+
+/**
+ * Recomputes exact segmented voxel count, physical volume (mL), mean HU, and max HU.
+ */
+export function recomputeSegmentStats(
+  volume: VolumeData,
+  mask: SegmentationMask,
+  segmentId: number
+): SegmentStatsResult {
+  const { nx, ny, nz, data: maskData } = mask;
+  const nxy = nx * ny;
+  const target = segmentId & MASK_SEG_BITS;
+  const mapX = buildCoordMap(nx, volume.nx);
+  const mapY = buildCoordMap(ny, volume.ny);
+  const mapZ = buildCoordMap(nz, volume.nz);
+  const volData = volume.data;
+  const vNx = volume.nx;
+  const vNxy = volume.nx * volume.ny;
+
+  let count = 0;
+  let huSum = 0;
+  let huMax = -Infinity;
+
+  for (let z = 0; z < nz; z++) {
+    const vzBase = mapZ[z] * vNxy;
+    const mzBase = z * nxy;
+    for (let y = 0; y < ny; y++) {
+      const vyBase = vzBase + mapY[y] * vNx;
+      const myBase = mzBase + y * nx;
+      for (let x = 0; x < nx; x++) {
+        const m = maskData[myBase + x];
+        if ((m & MASK_ERASED_BIT) === 0 && (m & MASK_SEG_BITS) === target) {
+          const hu = volData[vyBase + mapX[x]];
+          count++;
+          huSum += hu;
+          if (hu > huMax) huMax = hu;
+        }
+      }
+    }
+  }
+
+  const spxMask = (volume.nx * volume.spx) / nx;
+  const spyMask = (volume.ny * volume.spy) / ny;
+  const spzMask = (volume.nz * volume.spz) / nz;
+  const voxelVolMl = (spxMask * spyMask * spzMask) / 1000;
+
+  return {
+    voxelCount: count,
+    volumeMl: count * voxelVolMl,
+    meanHU: count > 0 ? huSum / count : 0,
+    maxHU: Number.isFinite(huMax) ? huMax : 0
+  };
+}
+
+/**
+ * Generates a valid, smoothed, physical-millimeter Binary STL mesh for the selected segment.
+ * - Uses exposed voxel boundary surface extraction with shared indexed vertices.
+ * - Automatically adapts stride if the bounding box is huge to stay fast & memory-safe.
+ * - Applies Laplacian vertex smoothing (default 2 light iterations) for organic contours.
+ * - Output byteLength is strictly `84 + triangleCount * 50`.
+ */
+export function exportSegmentToBinarySTL(
+  volume: VolumeData,
+  mask: SegmentationMask,
+  segmentId: number,
+  options?: { smoothIterations?: number; maxTriangles?: number }
+): { buffer: ArrayBuffer; triangleCount: number; vertexCount: number; stride: number } {
+  const { nx, ny, nz, data: maskData } = mask;
+  const nxy = nx * ny;
+  const target = segmentId & MASK_SEG_BITS;
+  const smoothIter = options?.smoothIterations ?? 2;
+  const maxTriangles = options?.maxTriangles ?? 450_000;
+
+  // Tight bounding box first
+  let minX = nx, maxX = -1;
+  let minY = ny, maxY = -1;
+  let minZ = nz, maxZ = -1;
+  let hitCount = 0;
+
+  for (let z = 0; z < nz; z++) {
+    const zBase = z * nxy;
+    for (let y = 0; y < ny; y++) {
+      const yBase = zBase + y * nx;
+      for (let x = 0; x < nx; x++) {
+        const v = maskData[yBase + x];
+        if ((v & MASK_ERASED_BIT) === 0 && (v & MASK_SEG_BITS) === target) {
+          hitCount++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+      }
+    }
+  }
+
+  if (hitCount === 0) {
+    const empty = new ArrayBuffer(84);
+    writeStlHeader(empty, 0, 'empty');
+    return { buffer: empty, triangleCount: 0, vertexCount: 0, stride: 1 };
+  }
+
+  // Adaptive stride when segment surface would exceed maxTriangles
+  let stride = 1;
+  if (hitCount > 350_000) stride = 2;
+  if (hitCount > 1_200_000) stride = 3;
+
+  const gx = Math.ceil((maxX - minX + 1) / stride);
+  const gy = Math.ceil((maxY - minY + 1) / stride);
+  const gz = Math.ceil((maxZ - minZ + 1) / stride);
+  const gxy = gx * gy;
+  const occ = new Uint8Array(gxy * gz);
+
+  for (let z = 0; z < gz; z++) {
+    const mz = Math.min(nz - 1, minZ + z * stride);
+    const zBase = mz * nxy;
+    const ozBase = z * gxy;
+    for (let y = 0; y < gy; y++) {
+      const my = Math.min(ny - 1, minY + y * stride);
+      const yBase = zBase + my * nx;
+      const oyBase = ozBase + y * gx;
+      for (let x = 0; x < gx; x++) {
+        const mx = Math.min(nx - 1, minX + x * stride);
+        const v = maskData[yBase + mx];
+        if ((v & MASK_ERASED_BIT) === 0 && (v & MASK_SEG_BITS) === target) {
+          occ[oyBase + x] = 1;
+        }
+      }
+    }
+  }
+
+  const spx = ((volume.nx * volume.spx) / nx) * stride;
+  const spy = ((volume.ny * volume.spy) / ny) * stride;
+  const spz = ((volume.nz * volume.spz) / nz) * stride;
+  const ox = minX * ((volume.nx * volume.spx) / nx);
+  const oy = minY * ((volume.ny * volume.spy) / ny);
+  const oz = minZ * ((volume.nz * volume.spz) / nz);
+
+  const vDimX = gx + 1;
+  const vDimY = gy + 1;
+  const vMap = new Map<number, number>();
+  const vertCoords: number[] = [];
+  const triIndices: number[] = [];
+
+  const getVertex = (vx: number, vy: number, vz: number): number => {
+    const key = (vz * vDimY + vy) * vDimX + vx;
+    const existing = vMap.get(key);
+    if (existing !== undefined) return existing;
+    const id = vertCoords.length / 3;
+    vertCoords.push(ox + vx * spx, oy + vy * spy, oz + vz * spz);
+    vMap.set(key, id);
+    return id;
+  };
+
+  const pushQuad = (a: number, b: number, c: number, d: number) => {
+    triIndices.push(a, b, c, a, c, d);
+  };
+
+  const isOcc = (x: number, y: number, z: number): boolean => {
+    if (x < 0 || x >= gx || y < 0 || y >= gy || z < 0 || z >= gz) return false;
+    return occ[z * gxy + y * gx + x] === 1;
+  };
+
+  // Emit 2 CCW outward triangles per exposed voxel face
+  for (let z = 0; z < gz; z++) {
+    for (let y = 0; y < gy; y++) {
+      for (let x = 0; x < gx; x++) {
+        if (!occ[z * gxy + y * gx + x]) continue;
+        if (triIndices.length / 3 >= maxTriangles - 12) break;
+
+        // +X face
+        if (!isOcc(x + 1, y, z)) {
+          pushQuad(
+            getVertex(x + 1, y, z),
+            getVertex(x + 1, y + 1, z),
+            getVertex(x + 1, y + 1, z + 1),
+            getVertex(x + 1, y, z + 1)
+          );
+        }
+        // -X face
+        if (!isOcc(x - 1, y, z)) {
+          pushQuad(
+            getVertex(x, y, z),
+            getVertex(x, y, z + 1),
+            getVertex(x, y + 1, z + 1),
+            getVertex(x, y + 1, z)
+          );
+        }
+        // +Y face
+        if (!isOcc(x, y + 1, z)) {
+          pushQuad(
+            getVertex(x, y + 1, z),
+            getVertex(x, y + 1, z + 1),
+            getVertex(x + 1, y + 1, z + 1),
+            getVertex(x + 1, y + 1, z)
+          );
+        }
+        // -Y face
+        if (!isOcc(x, y - 1, z)) {
+          pushQuad(
+            getVertex(x, y, z),
+            getVertex(x + 1, y, z),
+            getVertex(x + 1, y, z + 1),
+            getVertex(x, y, z + 1)
+          );
+        }
+        // +Z face
+        if (!isOcc(x, y, z + 1)) {
+          pushQuad(
+            getVertex(x, y, z + 1),
+            getVertex(x + 1, y, z + 1),
+            getVertex(x + 1, y + 1, z + 1),
+            getVertex(x, y + 1, z + 1)
+          );
+        }
+        // -Z face
+        if (!isOcc(x, y, z - 1)) {
+          pushQuad(
+            getVertex(x, y, z),
+            getVertex(x, y + 1, z),
+            getVertex(x + 1, y + 1, z),
+            getVertex(x + 1, y, z)
+          );
+        }
+      }
+    }
+  }
+
+  const vertexCount = vertCoords.length / 3;
+  const triangleCount = triIndices.length / 3;
+  let verts = new Float32Array(vertCoords);
+
+  // Light Laplacian smoothing over shared triangle edges (keeps volume close while removing stair-stepping)
+  if (smoothIter > 0 && vertexCount > 0 && triangleCount > 0) {
+    const sum = new Float32Array(vertexCount * 3);
+    const deg = new Uint32Array(vertexCount);
+    const lambda = 0.35;
+    for (let it = 0; it < smoothIter; it++) {
+      sum.fill(0);
+      deg.fill(0);
+      for (let t = 0; t < triIndices.length; t += 3) {
+        const a = triIndices[t];
+        const b = triIndices[t + 1];
+        const c = triIndices[t + 2];
+        const ax = verts[a * 3], ay = verts[a * 3 + 1], az = verts[a * 3 + 2];
+        const bx = verts[b * 3], by = verts[b * 3 + 1], bz = verts[b * 3 + 2];
+        const cx = verts[c * 3], cy = verts[c * 3 + 1], cz = verts[c * 3 + 2];
+        sum[a * 3] += bx + cx; sum[a * 3 + 1] += by + cy; sum[a * 3 + 2] += bz + cz; deg[a] += 2;
+        sum[b * 3] += ax + cx; sum[b * 3 + 1] += ay + cy; sum[b * 3 + 2] += az + cz; deg[b] += 2;
+        sum[c * 3] += ax + bx; sum[c * 3 + 1] += ay + by; sum[c * 3 + 2] += az + bz; deg[c] += 2;
+      }
+      const next = new Float32Array(verts.length);
+      for (let i = 0; i < vertexCount; i++) {
+        const d = deg[i];
+        const o = i * 3;
+        if (d > 0) {
+          next[o] = verts[o] + lambda * (sum[o] / d - verts[o]);
+          next[o + 1] = verts[o + 1] + lambda * (sum[o + 1] / d - verts[o + 1]);
+          next[o + 2] = verts[o + 2] + lambda * (sum[o + 2] / d - verts[o + 2]);
+        } else {
+          next[o] = verts[o];
+          next[o + 1] = verts[o + 1];
+          next[o + 2] = verts[o + 2];
+        }
+      }
+      verts = next;
+    }
+  }
+
+  const buffer = new ArrayBuffer(84 + triangleCount * 50);
+  writeStlHeader(buffer, triangleCount, `units=mm stride=${stride}`);
+  const dv = new DataView(buffer);
+
+  let offset = 84;
+  for (let t = 0; t < triIndices.length; t += 3) {
+    const a = triIndices[t] * 3;
+    const b = triIndices[t + 1] * 3;
+    const c = triIndices[t + 2] * 3;
+
+    const ax = verts[a], ay = verts[a + 1], az = verts[a + 2];
+    const bx = verts[b], by = verts[b + 1], bz = verts[b + 2];
+    const cx = verts[c], cy = verts[c + 1], cz = verts[c + 2];
+
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    let fnx = uy * vz - uz * vy;
+    let fny = uz * vx - ux * vz;
+    let fnz = ux * vy - uy * vx;
+    const len = Math.hypot(fnx, fny, fnz);
+    if (len > 1e-8) {
+      fnx /= len;
+      fny /= len;
+      fnz /= len;
+    }
+
+    dv.setFloat32(offset, fnx, true);
+    dv.setFloat32(offset + 4, fny, true);
+    dv.setFloat32(offset + 8, fnz, true);
+    dv.setFloat32(offset + 12, ax, true);
+    dv.setFloat32(offset + 16, ay, true);
+    dv.setFloat32(offset + 20, az, true);
+    dv.setFloat32(offset + 24, bx, true);
+    dv.setFloat32(offset + 28, by, true);
+    dv.setFloat32(offset + 32, bz, true);
+    dv.setFloat32(offset + 36, cx, true);
+    dv.setFloat32(offset + 40, cy, true);
+    dv.setFloat32(offset + 44, cz, true);
+    dv.setUint16(offset + 48, 0, true);
+    offset += 50;
+  }
+
+  return { buffer, triangleCount, vertexCount, stride };
+}
+
+function writeStlHeader(buffer: ArrayBuffer, triangleCount: number, note: string): void {
+  const bytes = new Uint8Array(buffer, 0, 80);
+  const text = `Visor MPR 3D Binary STL (${note}) non-diagnostic`;
+  for (let i = 0; i < Math.min(80, text.length); i++) {
+    bytes[i] = text.charCodeAt(i) & 0x7f;
+  }
+  const dv = new DataView(buffer);
+  dv.setUint32(80, triangleCount >>> 0, true);
 }
 
 export function clearSegmentFromMask(mask: SegmentationMask, segmentId: number): void {
@@ -374,7 +897,6 @@ export function removeScannerTable3D(volume: VolumeData, mask: SegmentationMask)
   const vNxy = volume.nx * volume.ny;
 
   const solidThreshold = -320;
-  // Build binary solid map (excluding already erased voxels)
   const solid = new Uint8Array(total);
   for (let z = 0; z < nz; z++) {
     const vzBase = mapZ[z] * vNxy;
@@ -391,7 +913,6 @@ export function removeScannerTable3D(volume: VolumeData, mask: SegmentationMask)
     }
   }
 
-  // Pick largest connected component by scanning with reusable BFS queue
   const labelMap = new Int32Array(total);
   const queue = new Int32Array(total);
   let nextLabel = 1;
@@ -464,9 +985,8 @@ export function removeScannerTable3D(volume: VolumeData, mask: SegmentationMask)
 }
 
 /**
- * Projects every active voxel through the exact Viewport3D MVP matrix using
- * incremental linear stepping along X (~20-35 ms on 4.5M voxels) and masks
- * voxels inside or outside the rasterized freehand lasso polygon.
+ * Projects every active voxel through the exact Viewport3D MVP matrix (supports pan & ortho)
+ * and masks voxels inside or outside the rasterized freehand lasso polygon.
  */
 export function applyLassoSculpt3D(
   volume: VolumeData,
@@ -479,7 +999,6 @@ export function applyLassoSculpt3D(
 ): number {
   if (lassoNormPoints.length < 3) return 0;
 
-  // Rasterize lasso polygon into a fast 256x256 lookup bitmap
   const mapSize = 256;
   const off = document.createElement('canvas');
   off.width = mapSize;
@@ -503,34 +1022,31 @@ export function applyLassoSculpt3D(
     polyBits[i] = rgba[i * 4 + 3] > 127 ? 1 : 0;
   }
 
-  // Build exact same MVP matrix as Viewport3D.tsx: proj * view * rotY(yaw) * rotX(pitch)
   const cy = Math.cos(camera.yaw);
   const sy = Math.sin(camera.yaw);
   const cp = Math.cos(camera.pitch);
   const sp = Math.sin(camera.pitch);
+  const panX = camera.panX ?? 0;
+  const panY = camera.panY ?? 0;
+  const isOrtho = Boolean(camera.ortho);
 
-  // model = rotY * rotX (column-major)
   const m0 = cy, m1 = 0, m2 = -sy;
   const m4 = sy * sp, m5 = cp, m6 = cy * sp;
   const m8 = sy * cp, m9 = -sp, m10 = cy * cp;
 
   const fovy = 0.68;
+  const safeAspect = Math.max(0.05, aspect);
   const f = 1 / Math.tan(fovy / 2);
-  const near = 0.1;
-  const far = 15;
-  const nf = 1 / (near - far);
-  const p0 = f / Math.max(0.05, aspect);
-  const p5 = f;
-  const p10 = (far + near) * nf;
-  void p10;
+  const orthoHalfH = camera.dist * Math.tan(fovy / 2);
+  const p0 = isOrtho ? 1 / (orthoHalfH * safeAspect) : f / safeAspect;
+  const p5 = isOrtho ? 1 / orthoHalfH : f;
 
-  // clipX = p0 * (m0*wx + m4*wy + m8*wz)
-  // clipY = p5 * (m1*wx + m5*wy + m9*wz)
-  // clipW = -(m2*wx + m6*wy + m10*wz - dist)
   const cX0 = p0 * m0, cX1 = p0 * m4, cX2 = p0 * m8;
   const cY0 = p5 * m1, cY1 = p5 * m5, cY2 = p5 * m9;
-  const cW0 = -m2, cW1 = -m6, cW2 = -m10;
-  const cWBase = camera.dist;
+  const cW0 = isOrtho ? 0 : -m2;
+  const cW1 = isOrtho ? 0 : -m6;
+  const cW2 = isOrtho ? 0 : -m10;
+  const cWBase = isOrtho ? 1 : camera.dist;
 
   const physX = volume.nx * volume.spx;
   const physY = volume.nz * volume.spz;
@@ -561,12 +1077,11 @@ export function applyLassoSculpt3D(
   for (let z = zStart; z < zEnd; z++) {
     const wy = -hy + ((z + 0.5) / nz) * (2 * hy);
     const zBase = z * nxy;
-    const zCX = cX1 * wy;
-    const zCY = cY1 * wy;
+    const zCX = cX1 * wy + p0 * panX;
+    const zCY = cY1 * wy + p5 * panY;
     const zCW = cWBase + cW1 * wy;
 
     for (let y = yStart; y < yEnd; y++) {
-      // Matches shader: p.y = 1.0 - wNorm.z -> wz = hz - py * 2 * hz
       const wz = hz - ((y + 0.5) / ny) * (2 * hz);
       const yBase = zBase + y * nx;
       const wx0 = -hx + ((xStart + 0.5) / nx) * (2 * hx);
@@ -603,9 +1118,7 @@ export function applyLassoSculpt3D(
 }
 
 /**
- * Builds a 256x1 RGBA8 texture LUT consumed by the WebGL2 3D raymarcher:
- * - index 0: alpha = showBaseVolume (255 or 0)
- * - index 1..16: RGB = segment color, alpha = 0 (hidden/subtracted) or 25..255 (visible opacity)
+ * Builds a 256x1 RGBA8 texture LUT consumed by the WebGL2 3D raymarcher.
  */
 export function buildSegmentLutData(
   segments: SegmentItem[],

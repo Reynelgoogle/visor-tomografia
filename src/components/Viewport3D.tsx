@@ -16,13 +16,13 @@ import type {
   SegmentItem,
   Settings3D,
   Tool3DMode,
-  VolumeData
+  VolumeData,
+  VolumePixelArray
 } from '../types/dicom';
 import {
   buildTransferTextureData,
-  TRANSFER_LUT_SIZE,
-  VOLUME_HU_MIN,
-  VOLUME_HU_RANGE
+  getVolumeGpuRange,
+  TRANSFER_LUT_SIZE
 } from '../utils/colormaps';
 import {
   buildSegmentLutData,
@@ -107,6 +107,8 @@ uniform int uMode;
 uniform int uShowCrosshairs;
 uniform int uShowClipBox;
 uniform int uHasMask;
+uniform int uOrtho;
+uniform vec3 uRayDir;
 
 in vec3 vPos;
 out vec4 fragColor;
@@ -167,8 +169,8 @@ vec3 shadeBlinnPhong(vec3 baseCol, vec3 normal, vec3 viewDir) {
 }
 
 void main() {
-  vec3 ro = uCamPos;
-  vec3 rd = normalize(vPos - ro);
+  vec3 rd = uOrtho == 1 ? normalize(uRayDir) : normalize(vPos - uCamPos);
+  vec3 ro = uOrtho == 1 ? (vPos - rd * 3.0) : uCamPos;
 
   vec3 span = uBoxMax - uBoxMin;
   vec3 invSpan = 1.0 / span;
@@ -199,6 +201,8 @@ void main() {
   float maxVal = 0.0;
   float minVal = 1.0;
   float drrSum = 0.0;
+  float avgSum = 0.0;
+  float avgCnt = 0.0;
   vec3 viewDir = -rd;
 
   if (uShowClipBox == 1) {
@@ -243,6 +247,9 @@ void main() {
     } else if (uMode == 3) {
       float density = max(0.0, v - 0.05);
       drrSum += density * dt * 2.1;
+    } else if (uMode == 5) {
+      avgSum += v;
+      avgCnt += 1.0;
     } else if (uMode == 4) {
       if (segId > 0) {
         vec4 gn = estimateGradient(p);
@@ -344,6 +351,10 @@ void main() {
   } else if (uMode == 3) {
     float xray = clamp(1.0 - exp(-drrSum * uBrightness * 1.15), 0.0, 1.0);
     fragColor = vec4(mix(uBgColor, vec3(xray * 0.95, xray * 0.97, xray), xray), 1.0);
+  } else if (uMode == 5) {
+    float meanV = avgCnt > 0.0 ? avgSum / avgCnt : 0.0;
+    float g = clamp((meanV - uLow) / max(uHigh - uLow, 0.001), 0.0, 1.0);
+    fragColor = vec4(mix(uBgColor, vec3(g), g), 1.0);
   } else {
     fragColor = vec4(acc.rgb + (1.0 - acc.a) * uBgColor, 1.0);
   }
@@ -381,6 +392,17 @@ function setPerspective(out: Float32Array, fovy: number, aspect: number, near: n
   out[10] = (far + near) * nf;
   out[11] = -1;
   out[14] = 2 * far * near * nf;
+}
+
+function setOrtho(out: Float32Array, halfH: number, aspect: number, near: number, far: number): void {
+  const halfW = halfH * Math.max(0.05, aspect);
+  const nf = 1 / (near - far);
+  out.fill(0);
+  out[0] = 1 / Math.max(1e-4, halfW);
+  out[5] = 1 / Math.max(1e-4, halfH);
+  out[10] = 2 * nf;
+  out[14] = (far + near) * nf;
+  out[15] = 1;
 }
 
 function setRotX(out: Float32Array, a: number): void {
@@ -435,7 +457,7 @@ function toHalfFloat(val: number): number {
 function resampleVolumeForGPU(
   volume: VolumeData,
   maxTexDim: number
-): { nx: number; ny: number; nz: number; data: Float32Array } {
+): { nx: number; ny: number; nz: number; data: VolumePixelArray } {
   const maxVoxels = 24_000_000;
   let scale = 1;
   const maxSide = Math.max(volume.nx, volume.ny, volume.nz);
@@ -520,7 +542,7 @@ function projectGizmoAxis(cam: Camera3DState, ax: number, ay: number, az: number
   return { x: x2 * 18, y: -y1 * 18 };
 }
 
-const MODE_MAP: Record<string, number> = { vr: 0, mip: 1, minip: 2, drr: 3, surface: 4 };
+const MODE_MAP: Record<string, number> = { vr: 0, mip: 1, minip: 2, drr: 3, surface: 4, avg: 5 };
 
 const Viewport3DInner: React.FC<Viewport3DProps> = ({
   volume,
@@ -579,7 +601,9 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     draw: (isInteractive?: boolean) => void;
   } | null>(null);
 
-  const draggingRef = useRef<{ x: number; y: number } | null>(null);
+  const draggingRef = useRef<{ x: number; y: number; pan: boolean } | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{ dist: number; camDist: number } | null>(null);
   const lassoPointsRef = useRef<Array<{ x: number; y: number }> | null>(null);
   const interactingRef = useRef(false);
   const dragRafRef = useRef<number>(0);
@@ -588,6 +612,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
   // Local mutable camera state decouples 60 FPS orbit/zoom/autoSpin from React state tree
   const localCameraRef = useRef<Camera3DState>({ ...camera });
+  const gpuRangeRef = useRef(getVolumeGpuRange(volume));
   const gpuDimsRef = useRef<{ nx: number; ny: number; nz: number }>({
     nx: volume.nx,
     ny: volume.ny,
@@ -724,7 +749,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       'uInvVolDims', 'uInvMaskDims', 'uInvVoxelSpacing', 'uCursor', 'uBgColor',
       'uThreshold', 'uOpacity', 'uShading', 'uBrightness', 'uEdgeBoost',
       'uLow', 'uHigh', 'uSteps', 'uSampleScale', 'uMode', 'uShowCrosshairs', 'uShowClipBox',
-      'uHasMask', 'uVol', 'uLUT', 'uMask', 'uSegLUT'
+      'uHasMask', 'uOrtho', 'uRayDir', 'uVol', 'uLUT', 'uMask', 'uSegLUT'
     ];
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
     for (const name of uniformNames) {
@@ -763,13 +788,31 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       setRotY(_rotY, cam.yaw);
       setRotX(_rotX, cam.pitch);
       matMulInto(_rotY, _rotX, _model);
-      setPerspective(_proj, 0.68, w / h, 0.1, 15);
+      const isOrtho = Boolean(cam.ortho);
+      if (isOrtho) {
+        setOrtho(_proj, cam.dist * Math.tan(0.68 / 2), w / h, 0.1, 15);
+      } else {
+        setPerspective(_proj, 0.68, w / h, 0.1, 15);
+      }
+      _view[12] = cam.panX ?? 0;
+      _view[13] = cam.panY ?? 0;
       _view[14] = -cam.dist;
       matMulInto(_view, _model, _vm);
       matMulInto(_proj, _vm, _mvp);
       gl.uniformMatrix4fv(uniforms.uMVP, false, _mvp);
 
-      gl.uniform3f(uniforms.uCamPos, _model[2] * cam.dist, _model[6] * cam.dist, _model[10] * cam.dist);
+      gl.uniform1i(uniforms.uOrtho, isOrtho ? 1 : 0);
+      gl.uniform3f(uniforms.uRayDir, -_model[2], -_model[6], -_model[10]);
+      // Inverse of (model) applied to camera position in view space (-panX, -panY, dist)
+      const px = -(cam.panX ?? 0);
+      const py = -(cam.panY ?? 0);
+      const pz = cam.dist;
+      gl.uniform3f(
+        uniforms.uCamPos,
+        _model[0] * px + _model[1] * py + _model[2] * pz,
+        _model[4] * px + _model[5] * py + _model[6] * pz,
+        _model[8] * px + _model[9] * py + _model[10] * pz
+      );
       gl.uniform3f(uniforms.uBgColor, bgR, bgG, bgB);
 
       gl.uniform3f(uniforms.uClipMin, cb.xMin, cb.yMin, cb.zMin);
@@ -788,13 +831,14 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       );
       gl.uniform3f(uniforms.uCursor, (p.x + 0.5) / vol.nx, (p.y + 0.5) / vol.ny, (p.z + 0.5) / vol.nz);
 
-      gl.uniform1f(uniforms.uThreshold, (st.thresholdHU - VOLUME_HU_MIN) / VOLUME_HU_RANGE);
+      const gRange = gpuRangeRef.current;
+      gl.uniform1f(uniforms.uThreshold, (st.thresholdHU - gRange.min) / gRange.range);
       gl.uniform1f(uniforms.uOpacity, st.opacity);
       gl.uniform1f(uniforms.uShading, st.shading);
       gl.uniform1f(uniforms.uBrightness, st.brightness);
       gl.uniform1f(uniforms.uEdgeBoost, st.edgeBoost);
-      gl.uniform1f(uniforms.uLow, (curWL - curWW / 2 - VOLUME_HU_MIN) / VOLUME_HU_RANGE);
-      gl.uniform1f(uniforms.uHigh, (curWL + curWW / 2 - VOLUME_HU_MIN) / VOLUME_HU_RANGE);
+      gl.uniform1f(uniforms.uLow, (curWL - curWW / 2 - gRange.min) / gRange.range);
+      gl.uniform1f(uniforms.uHigh, (curWL + curWW / 2 - gRange.min) / gRange.range);
 
       // Sample count follows the volume resolution: at least ~1 sample per
       // voxel on the HD pass so thin cortical bone is not skipped.
@@ -882,10 +926,17 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     };
   }, []);
 
-  // Sync external camera prop changes (e.g., reset camera button)
+  // Sync external camera prop changes (e.g., reset camera, ortho toggle, pan)
   useEffect(() => {
     const cur = localCameraRef.current;
-    if (cur.yaw !== camera.yaw || cur.pitch !== camera.pitch || cur.dist !== camera.dist) {
+    if (
+      cur.yaw !== camera.yaw ||
+      cur.pitch !== camera.pitch ||
+      cur.dist !== camera.dist ||
+      (cur.panX ?? 0) !== (camera.panX ?? 0) ||
+      (cur.panY ?? 0) !== (camera.panY ?? 0) ||
+      Boolean(cur.ortho) !== Boolean(camera.ortho)
+    ) {
       localCameraRef.current = { ...camera };
       updateGizmoDOM(camera);
       glStateRef.current?.draw(false);
@@ -930,14 +981,17 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
+    const gRange = getVolumeGpuRange(volume);
+    gpuRangeRef.current = gRange;
     const max3dDim = (gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number) || 512;
     const gpuVol = resampleVolumeForGPU(volume, max3dDim);
     gpuDimsRef.current = { nx: gpuVol.nx, ny: gpuVol.ny, nz: gpuVol.nz };
     const len = gpuVol.data.length;
+    const invRange = 1 / Math.max(1e-5, gRange.range);
     if (supportsFloatLinear) {
       const halfData = new Uint16Array(len);
       for (let i = 0; i < len; i++) {
-        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - VOLUME_HU_MIN) / VOLUME_HU_RANGE));
+        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - gRange.min) * invRange));
         halfData[i] = toHalfFloat(n);
       }
       gl.texImage3D(
@@ -955,7 +1009,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     } else {
       const byteData = new Uint8Array(len);
       for (let i = 0; i < len; i++) {
-        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - VOLUME_HU_MIN) / VOLUME_HU_RANGE));
+        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - gRange.min) * invRange));
         byteData[i] = (n * 255) | 0;
       }
       gl.texImage3D(
@@ -975,15 +1029,19 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     draw(false);
   }, [volume]);
 
-  // Upload 1D Transfer Function LUT when preset, threshold, or contrast changes
+  // Upload 1D Transfer Function LUT when preset, threshold, contrast, or volume range changes
   useEffect(() => {
     const st = glStateRef.current;
     if (!st) return;
     const { gl, lutTex, draw } = st;
+    const gRange = getVolumeGpuRange(volume);
+    gpuRangeRef.current = gRange;
     const lutBytes = buildTransferTextureData(
       settings.preset,
       settings.thresholdHU,
-      settings.contrastScale
+      settings.contrastScale,
+      gRange.min,
+      gRange.max
     );
 
     gl.activeTexture(gl.TEXTURE1);
@@ -1006,7 +1064,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
     draw(true);
     scheduleRefine();
-  }, [settings.preset, settings.thresholdHU, settings.contrastScale, scheduleRefine]);
+  }, [settings.preset, settings.thresholdHU, settings.contrastScale, volume, scheduleRefine]);
 
   // Upload compact 3D segmentation / scissor mask texture only when mutated
   useEffect(() => {
@@ -1076,9 +1134,15 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     scheduleRefine();
   }, [pos, settings.showCrosshairs, scheduleRefine]);
 
-  // Only redraw on 2D WW/WL changes if 3D mode actually uses uLow/uHigh (MIP / MinIP)
+  // Only redraw on 2D WW/WL changes if 3D mode actually uses uLow/uHigh (MIP / MinIP / AvgIP)
   useEffect(() => {
-    if (settings.renderMode !== 'mip' && settings.renderMode !== 'minip') return;
+    if (
+      settings.renderMode !== 'mip' &&
+      settings.renderMode !== 'minip' &&
+      settings.renderMode !== 'avg'
+    ) {
+      return;
+    }
     const st = glStateRef.current;
     if (!st) return;
     st.draw(true);
@@ -1175,8 +1239,19 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     if (!body) return;
     body.setPointerCapture(ev.pointerId);
 
-    // Right or middle button always orbits even when 3D scissor mode is active
-    const useLasso = tool3D !== 'orbit' && ev.button === 0;
+    activePointersRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (activePointersRef.current.size === 2) {
+      const [a, b] = Array.from(activePointersRef.current.values());
+      pinchStartRef.current = {
+        dist: Math.max(10, Math.hypot(b.x - a.x, b.y - a.y)),
+        camDist: localCameraRef.current.dist
+      };
+      draggingRef.current = null;
+      interactingRef.current = true;
+      return;
+    }
+
+    const useLasso = tool3D !== 'orbit' && ev.button === 0 && !ev.shiftKey;
     if (useLasso) {
       const rect = body.getBoundingClientRect();
       const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
@@ -1186,7 +1261,8 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       return;
     }
 
-    draggingRef.current = { x: ev.clientX, y: ev.clientY };
+    const isPan = ev.button === 1 || ev.shiftKey;
+    draggingRef.current = { x: ev.clientX, y: ev.clientY, pan: isPan };
     interactingRef.current = true;
     if (refineTimerRef.current) {
       window.clearTimeout(refineTimerRef.current);
@@ -1195,6 +1271,24 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   };
 
   const handlePointerMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(ev.pointerId)) {
+      activePointersRef.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    }
+    if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      const [a, b] = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      const ratio = pinchStartRef.current.dist / dist;
+      const nextDist = Math.max(0.95, Math.min(4.5, pinchStartRef.current.camDist * ratio));
+      localCameraRef.current = { ...localCameraRef.current, dist: nextDist };
+      if (!dragRafRef.current) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = 0;
+          glStateRef.current?.draw(true);
+        });
+      }
+      return;
+    }
+
     if (lassoPointsRef.current) {
       const body = bodyRef.current;
       if (!body) return;
@@ -1213,14 +1307,24 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     if (!draggingRef.current) return;
     const dx = ev.clientX - draggingRef.current.x;
     const dy = ev.clientY - draggingRef.current.y;
-    draggingRef.current = { x: ev.clientX, y: ev.clientY };
+    const isPan = draggingRef.current.pan;
+    draggingRef.current = { x: ev.clientX, y: ev.clientY, pan: isPan };
 
     const cur = localCameraRef.current;
-    localCameraRef.current = {
-      yaw: cur.yaw + dx * 0.009,
-      pitch: Math.max(-1.48, Math.min(1.48, cur.pitch + dy * 0.009)),
-      dist: cur.dist
-    };
+    if (isPan) {
+      const panScale = cur.dist * 0.0016;
+      localCameraRef.current = {
+        ...cur,
+        panX: Math.max(-0.9, Math.min(0.9, (cur.panX ?? 0) + dx * panScale)),
+        panY: Math.max(-0.9, Math.min(0.9, (cur.panY ?? 0) - dy * panScale))
+      };
+    } else {
+      localCameraRef.current = {
+        ...cur,
+        yaw: cur.yaw + dx * 0.009,
+        pitch: Math.max(-1.48, Math.min(1.48, cur.pitch + dy * 0.009))
+      };
+    }
 
     if (!dragRafRef.current) {
       dragRafRef.current = requestAnimationFrame(() => {
@@ -1231,7 +1335,15 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     }
   };
 
-  const endDrag = () => {
+  const endDrag = (ev: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(ev.pointerId);
+    if (activePointersRef.current.size < 2 && pinchStartRef.current) {
+      pinchStartRef.current = null;
+      interactingRef.current = false;
+      onCameraChange({ ...localCameraRef.current });
+      scheduleRefine();
+    }
+
     if (lassoPointsRef.current) {
       const pts = lassoPointsRef.current;
       lassoPointsRef.current = null;
@@ -1240,7 +1352,6 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       if (body && pts.length >= 3 && tool3D !== 'orbit') {
         const rect = body.getBoundingClientRect();
         const aspect = Math.max(0.05, rect.width / Math.max(1, rect.height));
-        // Ignore accidental tiny clicks
         let minX = 1, maxX = 0, minY = 1, maxY = 0;
         for (const p of pts) {
           if (p.x < minX) minX = p.x;
@@ -1300,6 +1411,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     vr: 'VR Sombreado',
     mip: 'MIP 3D',
     minip: 'MinIP 3D',
+    avg: 'AvgIP 3D',
     drr: 'DRR Rayos X',
     surface: 'Iso-Superficie'
   };
@@ -1431,6 +1543,19 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             Restaurar
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => onCameraChange({ ...localCameraRef.current, ortho: !camera.ortho })}
+          title="Alternar proyección Perspectiva / Ortográfica"
+          className={`ml-auto px-2 py-0.5 rounded text-[10px] font-mono border transition-colors whitespace-nowrap shrink-0 ${
+            camera.ortho
+              ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
+              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
+          }`}
+        >
+          {camera.ortho ? 'ORTO' : 'PERSP'}
+        </button>
       </div>
 
       <div
@@ -1472,7 +1597,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
         <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] text-white/70 bg-black/50 px-1.5 py-0.5 rounded z-10">
           {tool3D === 'orbit'
-            ? 'Arrastra para orbitar · Rueda para zoom'
+            ? 'Arrastra: orbitar · Shift/Centro: pan · Rueda: zoom'
             : tool3D === 'eraseInside'
             ? 'Traza un lazo para borrar interior · Clic derecho orbita'
             : 'Traza un lazo para conservar solo el interior · Clic derecho orbita'}

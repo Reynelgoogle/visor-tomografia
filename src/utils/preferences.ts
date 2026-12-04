@@ -1,4 +1,5 @@
 import type { PhantomId } from '../dicom/phantoms';
+import type { InterpolationMode, RoiShape } from '../types/dicom';
 
 export type SidebarWidthPreset = 'compact' | 'standard' | 'wide';
 
@@ -12,7 +13,10 @@ export interface AppPreferences {
   showCrosshairsDefault: boolean;
   showSegOverlay2DDefault: boolean;
   defaultCineFps: number;
-  defaultRoiShape: 'ellipse' | 'rect';
+  defaultRoiShape: RoiShape;
+  defaultInterpolation: InterpolationMode;
+  monitorDpi: number;
+  anonymizeByDefault: boolean;
   start3DDisabled: boolean;
   default3DHighQuality: boolean;
   default3DBgMode: 'black' | 'navy' | 'white';
@@ -31,6 +35,9 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   showSegOverlay2DDefault: true,
   defaultCineFps: 12,
   defaultRoiShape: 'ellipse',
+  defaultInterpolation: 'linear',
+  monitorDpi: 96,
+  anonymizeByDefault: false,
   start3DDisabled: true,
   default3DHighQuality: true,
   default3DBgMode: 'black',
@@ -95,9 +102,26 @@ export function loadPreferences(): AppPreferences {
           ? Math.round(parsed.defaultCineFps)
           : DEFAULT_PREFERENCES.defaultCineFps,
       defaultRoiShape:
-        parsed.defaultRoiShape === 'rect' || parsed.defaultRoiShape === 'ellipse'
+        parsed.defaultRoiShape === 'rect' ||
+        parsed.defaultRoiShape === 'ellipse' ||
+        parsed.defaultRoiShape === 'circle' ||
+        parsed.defaultRoiShape === 'polygon'
           ? parsed.defaultRoiShape
           : DEFAULT_PREFERENCES.defaultRoiShape,
+      defaultInterpolation:
+        parsed.defaultInterpolation === 'nearest' || parsed.defaultInterpolation === 'linear'
+          ? parsed.defaultInterpolation
+          : DEFAULT_PREFERENCES.defaultInterpolation,
+      monitorDpi:
+        typeof parsed.monitorDpi === 'number' &&
+        parsed.monitorDpi >= 60 &&
+        parsed.monitorDpi <= 320
+          ? Math.round(parsed.monitorDpi)
+          : DEFAULT_PREFERENCES.monitorDpi,
+      anonymizeByDefault:
+        typeof parsed.anonymizeByDefault === 'boolean'
+          ? parsed.anonymizeByDefault
+          : DEFAULT_PREFERENCES.anonymizeByDefault,
       start3DDisabled:
         typeof parsed.start3DDisabled === 'boolean'
           ? parsed.start3DDisabled

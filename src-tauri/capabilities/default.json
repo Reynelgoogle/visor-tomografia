@@ -3,7 +3,9 @@
   "description": "Capability for the main window",
   "identifier": "default",
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-set-fullscreen"
   ],
   "windows": [
     "main"

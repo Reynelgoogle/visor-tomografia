@@ -2,8 +2,10 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSync
 import {
   Activity,
   Box,
+  Brush,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Compass,
   Contrast,
   Crosshair,
@@ -11,6 +13,7 @@ import {
   EyeOff,
   Layers,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   Move,
   PanelLeftClose,
@@ -20,29 +23,44 @@ import {
   Pause,
   Pipette,
   Play,
+  Plus,
   Ruler,
   Search,
+  ShieldCheck,
   SquareDashed,
+  Stethoscope,
   Sun,
   Trash2,
   Triangle,
-  Upload
+  Upload,
+  X
 } from 'lucide-react';
 import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
+import { getDisplayMeta, voxelToPatientLPS } from './dicom/dicomGeometry';
 import { generatePhantomVolume, type PhantomId } from './dicom/phantoms';
+import { CompareView } from './components/CompareView';
 import { DesktopMenuBar, type TopMenuGroup } from './components/DesktopMenuBar';
 import { DicomTagsModal } from './components/DicomTagsModal';
+import { DicomWebModal } from './components/DicomWebModal';
 import { ExportReportModal } from './components/ExportReportModal';
 import { OptionsModal, type OptionsModalTab } from './components/OptionsModal';
+import { RoiHistogramSpark } from './components/RoiHistogramSpark';
 import { SegmentationPanel } from './components/SegmentationPanel';
+import { StudyBrowserTree } from './components/StudyBrowserTree';
+import { UrologyModal } from './components/UrologyModal';
 import { Viewport2D } from './components/Viewport2D';
 import { Viewport3D } from './components/Viewport3D';
 import type {
   AngleMeasurement,
+  AnnotationKind,
+  AuditLogEntry,
   Camera3DState,
+  CapturedSnapshot,
   ClipBox,
   ColorMapId,
+  ComparisonDeltaEntry,
   HuProbe,
+  InterpolationMode,
   LayoutMode,
   LengthMeasurement,
   LoadedSeries,
@@ -50,33 +68,43 @@ import type {
   Plane2D,
   RenderMode3D,
   RoiMeasurement,
+  RoiShape,
   SegmentItem,
   SegmentPresetId,
   Settings3D,
+  TextAnnotation,
   Tool3DMode,
   ToolMode,
   TransferPreset3DId,
+  UrologyCaseData,
   ViewName,
   Viewport2DTransformState,
-  VolumeData
+  VolumeData,
+  WindowPresetItem
 } from './types/dicom';
 import {
   COLORMAP_OPTIONS,
+  loadCustomWindowPresets,
+  mergeWindowPresets,
+  saveCustomWindowPresets,
   TRANSFER_PRESETS_3D,
-  WINDOW_PRESETS,
   tissueNameFromHU
 } from './utils/colormaps';
-import { getPlaneDims, sampleVoxel } from './utils/mprEngine';
+import { getPlaneDims, sampleVoxel, sliceIndexToMm } from './utils/mprEngine';
 import { getHoverVoxelInfo, subscribeHoverVoxel } from './utils/cursorProbeStore';
 import {
   applyLassoSculpt3D,
   clearAllSegmentsFromMask,
   clearSegmentFromMask,
   createSegmentationMask,
+  exportSegmentToBinarySTL,
   MAX_SEGMENTS,
+  paintMaskBrush2D,
+  recomputeSegmentStats,
   removeScannerTable3D,
   restoreAllSculptCuts,
   runRegionGrowing3D,
+  runThresholdSegmentation3D,
   SEGMENT_PALETTE,
   SEGMENT_PRESETS,
   undoLastSculptCut,
@@ -89,6 +117,17 @@ import {
   SIDEBAR_WIDTH_PX,
   type AppPreferences
 } from './utils/preferences';
+import {
+  appendAuditLog,
+  clearAuditLog,
+  loadAuditLog,
+  loadComparisonDeltas,
+  loadSeriesAnnotations,
+  loadUrologyCase,
+  saveComparisonDeltas,
+  saveSeriesAnnotations,
+  saveUrologyCase
+} from './utils/storagePersistence';
 
 const DEFAULT_CLIP_BOX: ClipBox = {
   xMin: 0,
@@ -123,25 +162,32 @@ const CursorTelemetry = memo(
       z: pos.z,
       hu: sampleVoxel(volume, pos.x, pos.y, pos.z)
     };
+    const lps = voxelToPatientLPS(volume, readoutVoxel.x, readoutVoxel.y, readoutVoxel.z);
+    const isCT = volume.meta.modality === 'CT';
 
     return (
       <section className="space-y-2">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Densidad bajo el cursor
+          {isCT ? 'Densidad bajo el cursor' : 'Intensidad bajo el cursor'}
         </h2>
         <div className="p-3 rounded-md bg-[#07090D] border border-slate-800/90 space-y-1">
           <div className="flex items-baseline gap-1.5">
             <span className="font-mono text-2xl font-bold text-slate-100">
               {Math.round(readoutVoxel.hu)}
             </span>
-            <span className="font-mono text-xs text-slate-400">HU</span>
-            <span className="ml-auto text-xs text-cyan-400 font-medium truncate">
-              {tissueNameFromHU(readoutVoxel.hu)}
-            </span>
+            <span className="font-mono text-xs text-slate-400">{isCT ? 'HU' : 'u'}</span>
+            {isCT && (
+              <span className="ml-auto text-xs text-cyan-400 font-medium truncate">
+                {tissueNameFromHU(readoutVoxel.hu)}
+              </span>
+            )}
           </div>
-          <div className="font-mono text-[11px] text-slate-400">
-            x {(readoutVoxel.x * volume.spx).toFixed(1)} · y {(readoutVoxel.y * volume.spy).toFixed(1)} · z{' '}
-            {(readoutVoxel.z * volume.spz).toFixed(1)} mm
+          <div className="font-mono text-[10.5px] text-slate-400">
+            Vóxel ({readoutVoxel.x}, {readoutVoxel.y}, {readoutVoxel.z}) · z{' '}
+            {sliceIndexToMm(volume, readoutVoxel.z).toFixed(1)} mm
+          </div>
+          <div className="font-mono text-[10px] text-slate-500">
+            LPS {lps[0].toFixed(1)}, {lps[1].toFixed(1)}, {lps[2].toFixed(1)} mm
           </div>
         </div>
       </section>
@@ -173,6 +219,14 @@ export function App() {
   );
   const [loadedSeries, setLoadedSeries] = useState<LoadedSeries[]>([]);
   const [activeSeriesUid, setActiveSeriesUid] = useState<string | null>(null);
+  const [compareSeriesUid, setCompareSeriesUid] = useState<string | null>(null);
+  const [anonymize, setAnonymize] = useState<boolean>(() => prefs.anonymizeByDefault);
+  const [customPresets, setCustomPresets] = useState<WindowPresetItem[]>(() =>
+    loadCustomWindowPresets()
+  );
+  const [savingPresetInline, setSavingPresetInline] = useState<boolean>(false);
+  const [inlinePresetName, setInlinePresetName] = useState<string>('');
+  const allWindowPresets = useMemo(() => mergeWindowPresets(customPresets), [customPresets]);
 
   const [pos, setPos] = useState<{ x: number; y: number; z: number }>(() => ({
     x: Math.floor(volume.nx / 2),
@@ -187,10 +241,15 @@ export function App() {
   const [projMode, setProjMode] = useState<MprProjectionMode>('thin');
   const [slabMm, setSlabMm] = useState<number>(12);
   const [obliqueDeg, setObliqueDeg] = useState<number>(0);
+  const [obliqueTiltDeg, setObliqueTiltDeg] = useState<number>(0);
+  const [interpolation, setInterpolation] = useState<InterpolationMode>(
+    () => prefs.defaultInterpolation
+  );
   const [showCrosshairs, setShowCrosshairs] = useState<boolean>(() => prefs.showCrosshairsDefault);
 
   const [tool, setTool] = useState<ToolMode>('explore');
-  const [roiShape, setRoiShape] = useState<'rect' | 'ellipse'>(() => prefs.defaultRoiShape);
+  const [roiShape, setRoiShape] = useState<RoiShape>(() => prefs.defaultRoiShape);
+  const [annotationKind, setAnnotationKind] = useState<AnnotationKind>('arrow');
   const [activeView, setActiveView] = useState<ViewName>('axial');
   // Start in 1x3 MPR with 3D disabled by default for fast startup and low GPU memory in PC/Tauri
   const [enabled3D, setEnabled3D] = useState<boolean>(() => !prefs.start3DDisabled);
@@ -233,6 +292,8 @@ export function App() {
   const [segPreset, setSegPreset] = useState<SegmentPresetId>('organ');
   const [segToleranceHU, setSegToleranceHU] = useState<number>(() => prefs.defaultSegToleranceHU);
   const [segMaxRadiusMm, setSegMaxRadiusMm] = useState<number>(70);
+  const [brushRadiusMm, setBrushRadiusMm] = useState<number>(6);
+  const [activeBrushSegId, setActiveBrushSegId] = useState<number | null>(null);
   const [showBaseVolume, setShowBaseVolume] = useState<boolean>(true);
   const [showSegOverlay2D, setShowSegOverlay2D] = useState<boolean>(
     () => prefs.showSegOverlay2DDefault
@@ -244,10 +305,29 @@ export function App() {
   const [angles, setAngles] = useState<AngleMeasurement[]>([]);
   const [rois, setRois] = useState<RoiMeasurement[]>([]);
   const [probes, setProbes] = useState<HuProbe[]>([]);
+  const [textAnnotations, setTextAnnotations] = useState<TextAnnotation[]>([]);
+  const [expandedRoiIds, setExpandedRoiIds] = useState<Record<number, boolean>>({});
   const seqRef = useRef<number>(1);
-  const annotationOrderRef = useRef<Array<{ kind: 'l' | 'a' | 'r' | 'p'; id: number }>>([]);
+  const annotationOrderRef = useRef<Array<{ kind: 'l' | 'a' | 'r' | 'p' | 't'; id: number }>>([]);
+  const hydratingAnnRef = useRef<boolean>(false);
+
+  // Clinical modules state (snapshots, comparison deltas, urology, audit log)
+  const effectiveSeriesKey = activeSeriesUid ?? volume.id;
+  const [snapshots, setSnapshots] = useState<CapturedSnapshot[]>([]);
+  const [urologyData, setUrologyData] = useState<UrologyCaseData>(() =>
+    loadUrologyCase(volume.id)
+  );
+  const comparePairKey = useMemo(
+    () => `${effectiveSeriesKey}__${compareSeriesUid ?? 'none'}`,
+    [effectiveSeriesKey, compareSeriesUid]
+  );
+  const [comparisonDeltas, setComparisonDeltas] = useState<ComparisonDeltaEntry[]>(() =>
+    loadComparisonDeltas(`${volume.id}__none`)
+  );
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(() => loadAuditLog());
 
   const [loadProgress, setLoadProgress] = useState<DicomLoadProgress | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
   const [loadMessage, setLoadMessage] = useState<string>(
     'Arrastra archivos DICOM, carpetas o paquetes .zip aquí. Procesamiento 100% local.'
   );
@@ -256,6 +336,8 @@ export function App() {
 
   const [tagsModalOpen, setTagsModalOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [urologyModalOpen, setUrologyModalOpen] = useState<boolean>(false);
+  const [dicomWebModalOpen, setDicomWebModalOpen] = useState<boolean>(false);
   const [optionsModalOpen, setOptionsModalOpen] = useState<boolean>(false);
   const [optionsTab, setOptionsTab] = useState<OptionsModalTab>('preferences');
   const [clipExpanded, setClipExpanded] = useState<boolean>(true);
@@ -263,6 +345,23 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number>(0);
   const prevPanelsRef = useRef<{ left: boolean; right: boolean }>({ left: true, right: true });
+
+  const recordAudit = useCallback((action: string, detail: string) => {
+    setAuditLog(appendAuditLog(action, detail));
+  }, []);
+
+  const handleSaveCustomPresets = useCallback(
+    (next: WindowPresetItem[]) => {
+      setCustomPresets(next);
+      saveCustomWindowPresets(next);
+    },
+    []
+  );
+
+  const handleClearAuditLog = useCallback(() => {
+    clearAuditLog();
+    setAuditLog([]);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -293,6 +392,8 @@ export function App() {
     });
     if (patch.defaultCineFps !== undefined) setCineFps(patch.defaultCineFps);
     if (patch.defaultRoiShape !== undefined) setRoiShape(patch.defaultRoiShape);
+    if (patch.defaultInterpolation !== undefined) setInterpolation(patch.defaultInterpolation);
+    if (patch.anonymizeByDefault !== undefined) setAnonymize(patch.anonymizeByDefault);
     if (patch.showCrosshairsDefault !== undefined) setShowCrosshairs(patch.showCrosshairsDefault);
     if (patch.showSegOverlay2DDefault !== undefined) {
       setShowSegOverlay2D(patch.showSegOverlay2DDefault);
@@ -316,6 +417,8 @@ export function App() {
     setPrefs({ ...DEFAULT_PREFERENCES });
     setCineFps(DEFAULT_PREFERENCES.defaultCineFps);
     setRoiShape(DEFAULT_PREFERENCES.defaultRoiShape);
+    setInterpolation(DEFAULT_PREFERENCES.defaultInterpolation);
+    setAnonymize(DEFAULT_PREFERENCES.anonymizeByDefault);
     setShowCrosshairs(DEFAULT_PREFERENCES.showCrosshairsDefault);
     setShowSegOverlay2D(DEFAULT_PREFERENCES.showSegOverlay2DDefault);
     setSegToleranceHU(DEFAULT_PREFERENCES.defaultSegToleranceHU);
@@ -384,6 +487,7 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const compareFileInputRef = useRef<HTMLInputElement>(null);
 
   const capture2DRefs = useRef<Partial<Record<Plane2D, (() => string | null) | null>>>({});
   const capture3DRef = useRef<(() => string | null) | null>(null);
@@ -398,6 +502,53 @@ export function App() {
   const enabled3DRef = useRef(enabled3D);
   enabled3DRef.current = enabled3D;
 
+  // Dynamic WW/WL bounds so dense calculi (up to 4096 HU) and MR/PET intensities are never clamped
+  const windowBounds = useMemo(() => {
+    const isCT = volume.meta.modality === 'CT';
+    const maxRange = Math.max(10, Math.ceil(volume.huMax - volume.huMin));
+    return {
+      wwMax: isCT ? Math.max(4000, maxRange) : Math.max(4000, Math.min(65535, maxRange * 2)),
+      wlMin: isCT ? Math.min(-1500, Math.floor(volume.huMin)) : Math.floor(volume.huMin - maxRange * 0.25),
+      wlMax: isCT ? Math.max(3000, Math.ceil(volume.huMax)) : Math.ceil(volume.huMax + maxRange * 0.25)
+    };
+  }, [volume.meta.modality, volume.huMin, volume.huMax]);
+
+  const windowBoundsRef = useRef(windowBounds);
+  windowBoundsRef.current = windowBounds;
+
+  // Persist per-series annotations cleanly
+  useEffect(() => {
+    if (hydratingAnnRef.current) return;
+    if (!effectiveSeriesKey || volume.meta.isSynthetic) return;
+    saveSeriesAnnotations({
+      seriesUid: effectiveSeriesKey,
+      updatedAt: new Date().toISOString(),
+      lengths,
+      angles,
+      rois,
+      probes,
+      textAnnotations
+    });
+  }, [effectiveSeriesKey, volume.meta.isSynthetic, lengths, angles, rois, probes, textAnnotations]);
+
+  // Sync comparison deltas when active study pair changes
+  useEffect(() => {
+    setComparisonDeltas(loadComparisonDeltas(comparePairKey));
+  }, [comparePairKey]);
+
+  const handleChangeComparisonDeltas = useCallback(
+    (next: ComparisonDeltaEntry[]) => {
+      setComparisonDeltas(next);
+      saveComparisonDeltas(comparePairKey, next);
+    },
+    [comparePairKey]
+  );
+
+  const handleChangeUrologyData = useCallback((next: UrologyCaseData) => {
+    setUrologyData(next);
+    saveUrologyCase(next);
+  }, []);
+
   // Stable callbacks so React.memo on Viewport2D & Viewport3D skips cross-viewport re-renders
   const handleActivate2D = useCallback((plane: Plane2D) => setActiveView(plane), []);
   const handleToggleExpand2D = useCallback(
@@ -406,8 +557,9 @@ export function App() {
     []
   );
   const handleWindowChange = useCallback((nextWW: number, nextWL: number) => {
-    setWW(Math.max(1, Math.min(3000, nextWW)));
-    setWL(Math.max(-1024, Math.min(1400, nextWL)));
+    const b = windowBoundsRef.current;
+    setWW(Math.max(1, Math.min(b.wwMax, nextWW)));
+    setWL(Math.max(b.wlMin, Math.min(b.wlMax, nextWL)));
   }, []);
   const handleTransformChange = useCallback((plane: Plane2D, next: Viewport2DTransformState) => {
     setTransforms((t) => ({ ...t, [plane]: next }));
@@ -432,6 +584,11 @@ export function App() {
     annotationOrderRef.current.push({ kind: 'p', id });
     setProbes((prev) => [...prev, { ...p, id }]);
   }, []);
+  const handleAddAnnotation = useCallback((a: Omit<TextAnnotation, 'id'>) => {
+    const id = seqRef.current++;
+    annotationOrderRef.current.push({ kind: 't', id });
+    setTextAnnotations((prev) => [...prev, { ...a, id }]);
+  }, []);
   const handleActivate3D = useCallback(() => setActiveView('volume'), []);
   const handleToggleExpand3D = useCallback(
     () => setLayout((cur) => (cur === 'volume' ? 'quad' : 'volume')),
@@ -453,13 +610,15 @@ export function App() {
     setActiveView((cur) => (cur === 'volume' ? 'axial' : cur));
   }, []);
 
-  // Refs for latest segmentation params so handleSegmentSeed keeps a stable reference for React.memo
+  // Refs for latest segmentation params so handleSegmentSeed / brush keep stable references for React.memo
   const segParamsRef = useRef({
     volume,
     segments,
     segPreset,
     segToleranceHU,
     segMaxRadiusMm,
+    brushRadiusMm,
+    activeBrushSegId,
     clipBox
   });
   segParamsRef.current = {
@@ -468,6 +627,8 @@ export function App() {
     segPreset,
     segToleranceHU,
     segMaxRadiusMm,
+    brushRadiusMm,
+    activeBrushSegId,
     clipBox
   };
 
@@ -539,19 +700,207 @@ export function App() {
         voxelCount: res.voxelCount,
         volumeMl: res.volumeMl,
         meanHU: res.meanHU,
-        seedHU: res.seedHU
+        maxHU: res.maxHU,
+        seedHU: res.seedHU,
+        method: 'region-grow'
       };
 
       setSegments((prev) => [...prev, item]);
+      setActiveBrushSegId(nextId);
       setSegMaskVersion(mask.version);
       const volText = res.volumeMl < 10 ? res.volumeMl.toFixed(2) : res.volumeMl.toFixed(1);
       setSegNotice(
         res.capped
           ? `${name}: ${volText} mL (límite alcanzado; reduce tolerancia o radio).`
-          : `${name}: ${volText} mL · semilla ${Math.round(res.seedHU)} HU`
+          : `${name}: ${volText} mL · μ ${Math.round(res.meanHU)} / máx ${Math.round(res.maxHU)} HU`
       );
+      recordAudit('SEG_GROW', `${name} · ${volText} mL (${res.voxelCount} vóx.)`);
+    },
+    [ensureSegMask, recordAudit]
+  );
+
+  const handleCreateEmptySegment = useCallback(() => {
+    const { segments: curSegs, segPreset: presetId } = segParamsRef.current;
+    const usedIds = new Set(curSegs.map((s) => s.id));
+    let nextId = 0;
+    for (let id = 1; id <= MAX_SEGMENTS; id++) {
+      if (!usedIds.has(id)) {
+        nextId = id;
+        break;
+      }
+    }
+    if (nextId === 0) {
+      setSegNotice(`Máximo de ${MAX_SEGMENTS} estructuras alcanzado.`);
+      return;
+    }
+    const cfg = SEGMENT_PRESETS.find((p) => p.id === presetId) ?? SEGMENT_PRESETS[SEGMENT_PRESETS.length - 1];
+    const color = curSegs.some((s) => s.color === cfg.defaultColor)
+      ? SEGMENT_PALETTE[(nextId - 1) % SEGMENT_PALETTE.length]
+      : cfg.defaultColor;
+    const name = `Máscara ${nextId}`;
+    const item: SegmentItem = {
+      id: nextId,
+      name,
+      preset: presetId,
+      color,
+      visible: true,
+      opacity: 0.9,
+      voxelCount: 0,
+      volumeMl: 0,
+      meanHU: 0,
+      maxHU: 0,
+      seedHU: 0,
+      method: 'manual'
+    };
+    setSegments((prev) => [...prev, item]);
+    setActiveBrushSegId(nextId);
+    setTool('brush');
+    setSegNotice(`Capa «${name}» creada. Pinta directamente sobre cualquier corte 2D.`);
+  }, []);
+
+  const handleRunThresholdSeg = useCallback(
+    (minHU: number, maxHU: number, rawName: string) => {
+      const { volume: vol, segments: curSegs, clipBox: cb, segPreset: presetId } = segParamsRef.current;
+      const usedIds = new Set(curSegs.map((s) => s.id));
+      let nextId = 0;
+      for (let id = 1; id <= MAX_SEGMENTS; id++) {
+        if (!usedIds.has(id)) {
+          nextId = id;
+          break;
+        }
+      }
+      if (nextId === 0) {
+        setSegNotice(`Máximo de ${MAX_SEGMENTS} estructuras alcanzado.`);
+        return;
+      }
+      const mask = ensureSegMask(vol);
+      const res = runThresholdSegmentation3D(vol, mask, nextId, minHU, maxHU, cb);
+      if (res.voxelCount === 0) {
+        setSegNotice(`Sin vóxeles en el rango ${Math.round(minHU)} a ${Math.round(maxHU)} HU.`);
+        return;
+      }
+      const color = SEGMENT_PALETTE[(nextId - 1) % SEGMENT_PALETTE.length];
+      const name = rawName.trim() || `Umbral ${Math.round(minHU)}–${Math.round(maxHU)} HU`;
+      const item: SegmentItem = {
+        id: nextId,
+        name,
+        preset: presetId,
+        color,
+        visible: true,
+        opacity: 0.88,
+        voxelCount: res.voxelCount,
+        volumeMl: res.volumeMl,
+        meanHU: res.meanHU,
+        maxHU: res.maxHU,
+        seedHU: (minHU + maxHU) / 2,
+        method: 'threshold'
+      };
+      setSegments((prev) => [...prev, item]);
+      setActiveBrushSegId(nextId);
+      setSegMaskVersion(mask.version);
+      const volText = res.volumeMl < 10 ? res.volumeMl.toFixed(2) : res.volumeMl.toFixed(1);
+      setSegNotice(`${name}: ${volText} mL (${res.voxelCount.toLocaleString()} vóx.)`);
+      recordAudit('SEG_THRESHOLD', `${name} [${minHU}, ${maxHU}] · ${volText} mL`);
+    },
+    [ensureSegMask, recordAudit]
+  );
+
+  const brushTouchedSegRef = useRef<number | null>(null);
+
+  const handleBrushStroke = useCallback(
+    (plane: Plane2D, sliceIdx: number, u: number, v: number, erase: boolean) => {
+      const { volume: vol, segments: curSegs, activeBrushSegId: curId, brushRadiusMm: rad } =
+        segParamsRef.current;
+      let targetId = curId;
+      if (!erase && (targetId === null || !curSegs.some((s) => s.id === targetId))) {
+        if (curSegs.length > 0) {
+          targetId = curSegs[curSegs.length - 1].id;
+          setActiveBrushSegId(targetId);
+        } else {
+          const usedIds = new Set(curSegs.map((s) => s.id));
+          let nextId = 1;
+          while (usedIds.has(nextId) && nextId <= MAX_SEGMENTS) nextId++;
+          if (nextId > MAX_SEGMENTS) return;
+          targetId = nextId;
+          const item: SegmentItem = {
+            id: nextId,
+            name: `Máscara ${nextId}`,
+            preset: 'custom',
+            color: SEGMENT_PALETTE[(nextId - 1) % SEGMENT_PALETTE.length],
+            visible: true,
+            opacity: 0.9,
+            voxelCount: 0,
+            volumeMl: 0,
+            meanHU: 0,
+            maxHU: 0,
+            seedHU: 0,
+            method: 'manual'
+          };
+          setSegments((prev) => [...prev, item]);
+          setActiveBrushSegId(nextId);
+        }
+      }
+      if (targetId === null) {
+        if (curSegs.length === 0) return;
+        targetId = curSegs[curSegs.length - 1].id;
+      }
+      const mask = ensureSegMask(vol);
+      const changed = paintMaskBrush2D(vol, mask, plane, sliceIdx, u, v, rad, targetId, erase);
+      if (changed > 0) {
+        brushTouchedSegRef.current = targetId;
+        setSegMaskVersion(mask.version);
+      }
     },
     [ensureSegMask]
+  );
+
+  const handleBrushStrokeEnd = useCallback(() => {
+    const segId = brushTouchedSegRef.current;
+    brushTouchedSegRef.current = null;
+    const mask = segMaskRef.current;
+    if (segId === null || !mask) return;
+    const { volume: vol } = segParamsRef.current;
+    const stats = recomputeSegmentStats(vol, mask, segId);
+    setSegments((prev) =>
+      prev.map((s) =>
+        s.id === segId
+          ? {
+              ...s,
+              voxelCount: stats.voxelCount,
+              volumeMl: stats.volumeMl,
+              meanHU: stats.meanHU,
+              maxHU: stats.maxHU
+            }
+          : s
+      )
+    );
+  }, []);
+
+  const handleExportSegSTL = useCallback(
+    (id: number) => {
+      const mask = segMaskRef.current;
+      const seg = segments.find((s) => s.id === id);
+      if (!mask || !seg || seg.voxelCount === 0) {
+        showToast('La máscara seleccionada está vacía');
+        return;
+      }
+      const { buffer, triangleCount } = exportSegmentToBinarySTL(volume, mask, id);
+      if (triangleCount === 0) {
+        showToast('No se pudo extraer superficie 3D para este segmento');
+        return;
+      }
+      const blob = new Blob([buffer], { type: 'model/stl' });
+      const url = URL.createObjectURL(blob);
+      const safeName = seg.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName || 'segmento'}.stl`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`STL exportado: ${seg.name} (${triangleCount.toLocaleString()} triángulos)`);
+      recordAudit('EXPORT_STL', `${seg.name} · ${triangleCount} triángulos`);
+    },
+    [segments, volume, showToast, recordAudit]
   );
 
   const handleLassoSculpt = useCallback(
@@ -622,6 +971,7 @@ export function App() {
     }
     setSegments((prev) => prev.filter((s) => s.id !== id));
     setIsolatedSegId((cur) => (cur === id ? null : cur));
+    setActiveBrushSegId((cur) => (cur === id ? null : cur));
   }, []);
 
   const handleClearAllSegs = useCallback(() => {
@@ -632,11 +982,13 @@ export function App() {
     }
     setSegments([]);
     setIsolatedSegId(null);
+    setActiveBrushSegId(null);
     setShowBaseVolume(true);
     setSegNotice(null);
   }, []);
 
-  const applyVolume = useCallback((nextVol: VolumeData) => {
+  const applyVolume = useCallback((nextVol: VolumeData, seriesKey?: string) => {
+    const key = seriesKey ?? nextVol.id;
     setVolume(nextVol);
     setPos({
       x: Math.floor(nextVol.nx / 2),
@@ -656,23 +1008,55 @@ export function App() {
     setSegMaskVersion(0);
     setSegments([]);
     setIsolatedSegId(null);
+    setActiveBrushSegId(null);
     setShowBaseVolume(true);
     setSegNotice(null);
-    annotationOrderRef.current = [];
-    setLengths([]);
-    setAngles([]);
-    setRois([]);
-    setProbes([]);
     setObliqueDeg(0);
+    setObliqueTiltDeg(0);
+
+    // Hydrate persisted annotations & urology case for real DICOM series
+    hydratingAnnRef.current = true;
+    const saved = !nextVol.meta.isSynthetic ? loadSeriesAnnotations(key) : null;
+    if (saved) {
+      setLengths(saved.lengths);
+      setAngles(saved.angles);
+      setRois(saved.rois);
+      setProbes(saved.probes);
+      setTextAnnotations(saved.textAnnotations);
+      const maxId = Math.max(
+        0,
+        ...saved.lengths.map((x) => x.id),
+        ...saved.angles.map((x) => x.id),
+        ...saved.rois.map((x) => x.id),
+        ...saved.probes.map((x) => x.id),
+        ...saved.textAnnotations.map((x) => x.id)
+      );
+      seqRef.current = maxId + 1;
+      annotationOrderRef.current = [];
+    } else {
+      annotationOrderRef.current = [];
+      setLengths([]);
+      setAngles([]);
+      setRois([]);
+      setProbes([]);
+      setTextAnnotations([]);
+    }
+    setUrologyData(loadUrologyCase(key));
+    window.setTimeout(() => {
+      hydratingAnnRef.current = false;
+    }, 0);
 
     // Pick smart 3D preset based on phantom or study description.
-    // The canonical "3D CT" look is a shaded bone surface, so bone is the
-    // default; lung/angio/viscera remain one click away in the 3D panel.
     const desc = `${nextVol.meta.study} ${nextVol.meta.series}`.toLowerCase();
-    if (nextVol.meta.phantomId === 'abdomen' || desc.includes('abdo') || desc.includes('renal') || desc.includes('pelv')) {
+    if (
+      nextVol.meta.phantomId === 'abdomen' ||
+      desc.includes('abdo') ||
+      desc.includes('renal') ||
+      desc.includes('pelv') ||
+      desc.includes('uro')
+    ) {
       setSettings3D((prev) => ({ ...prev, preset: 'viscera', thresholdHU: 35, contrastScale: 1 }));
     } else if (nextVol.meta.isSynthetic) {
-      // Demo phantoms default to the canonical bone surface view.
       setSettings3D((prev) => ({ ...prev, preset: 'bone', thresholdHU: 180, contrastScale: 1 }));
     } else if (desc.includes('angio') || desc.includes('cta')) {
       setSettings3D((prev) => ({ ...prev, preset: 'angio', thresholdHU: 115, contrastScale: 1 }));
@@ -686,6 +1070,7 @@ export function App() {
       setPhantomId(id);
       setLoadedSeries([]);
       setActiveSeriesUid(null);
+      setCompareSeriesUid(null);
       setLoadError(null);
       setLoadMessage('Volumen sintético anatómico activo para demostración y pruebas.');
       applyVolume(generatePhantomVolume(id));
@@ -693,13 +1078,30 @@ export function App() {
     [applyVolume]
   );
 
-  const handleFilesSelected = async (files: FileList | File[]) => {
+  const handleCancelLoad = useCallback(() => {
+    loadAbortRef.current?.abort();
+  }, []);
+
+  const handleFilesSelected = async (
+    files: FileList | File[],
+    options?: { mergeForCompare?: boolean; sourceLabel?: string }
+  ) => {
     if (!files || files.length === 0) return;
     setLoadError(null);
     setCinePlaying(false);
+    loadAbortRef.current?.abort();
+    const ac = new AbortController();
+    loadAbortRef.current = ac;
     try {
-      const result = await ingestDicomFiles(files, (p) => setLoadProgress(p));
+      const result = await ingestDicomFiles(files, (p) => setLoadProgress(p), ac.signal);
       setLoadProgress(null);
+      if (loadAbortRef.current === ac) loadAbortRef.current = null;
+
+      if (result.aborted) {
+        setLoadMessage('Carga DICOM cancelada por el usuario.');
+        showToast('Carga cancelada');
+        return;
+      }
 
       if (result.series.length === 0) {
         setLoadError(
@@ -709,29 +1111,66 @@ export function App() {
         return;
       }
 
+      if (options?.mergeForCompare) {
+        const added = result.series;
+        setLoadedSeries((prev) => {
+          const map = new Map<string, LoadedSeries>();
+          for (const s of prev) map.set(s.seriesUid, s);
+          for (const s of added) map.set(s.seriesUid, s);
+          return Array.from(map.values());
+        });
+        setCompareSeriesUid(added[0].seriesUid);
+        setLayout('compare');
+        setLoadMessage(
+          `Estudio previo añadido (${added.length} serie(s)) · Comparando con: ${added[0].seriesDesc}`
+        );
+        recordAudit(
+          'COMPARE_LOAD',
+          `${added.length} serie(s) añadidas para comparación (${options.sourceLabel ?? 'local'})`
+        );
+        return;
+      }
+
       setLoadedSeries(result.series);
       const primary = result.series[0];
       setActiveSeriesUid(primary.seriesUid);
-      applyVolume(primary.volume);
+      setCompareSeriesUid(result.series.length > 1 ? result.series[1].seriesUid : null);
+      applyVolume(primary.volume, primary.seriesUid);
 
+      const dupText = result.duplicateCount > 0 ? ` · ${result.duplicateCount} dup. omitidos` : '';
       const warnText =
         result.warnings.length > 0
           ? ` (${result.warnings.length} aviso(s): ${result.warnings[0]})`
           : '';
       setLoadMessage(
-        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${warnText}`
+        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${dupText}${warnText}`
+      );
+      recordAudit(
+        'IMPORT_DICOM',
+        `${result.series.length} serie(s), ${result.fileCount} archivo(s)${dupText} (${options?.sourceLabel ?? 'local'})`
       );
     } catch (err) {
       setLoadProgress(null);
+      if (loadAbortRef.current === ac) loadAbortRef.current = null;
       setLoadError(err instanceof Error ? err.message : 'Error al procesar los archivos DICOM.');
     }
   };
 
-  const handleSelectSeries = (s: LoadedSeries) => {
-    setActiveSeriesUid(s.seriesUid);
-    applyVolume(s.volume);
-    setLoadMessage(`Serie activa: ${s.seriesDesc} · ${s.sliceCount} cortes (${s.cols}×${s.rows})`);
-  };
+  const handleSelectSeriesByUid = useCallback(
+    (uid: string) => {
+      const s = loadedSeries.find((item) => item.seriesUid === uid);
+      if (!s) return;
+      setActiveSeriesUid(s.seriesUid);
+      applyVolume(s.volume, s.seriesUid);
+      setLoadMessage(`Serie activa: ${s.seriesDesc} · ${s.sliceCount} cortes (${s.cols}×${s.rows})`);
+    },
+    [loadedSeries, applyVolume]
+  );
+
+  const handleSelectCompareUid = useCallback((uid: string) => {
+    setCompareSeriesUid(uid);
+    setLayout('compare');
+  }, []);
 
   // Cine loop timer
   useEffect(() => {
@@ -754,7 +1193,7 @@ export function App() {
 
   const handleAutoWindow = useCallback(() => {
     const range = Math.max(10, volume.huMax - volume.huMin);
-    setWW(Math.min(3000, Math.round(range)));
+    setWW(Math.min(windowBoundsRef.current.wwMax, Math.round(range)));
     setWL(Math.round((volume.huMax + volume.huMin) / 2));
   }, [volume.huMax, volume.huMin]);
 
@@ -764,6 +1203,7 @@ export function App() {
     setAngles([]);
     setRois([]);
     setProbes([]);
+    setTextAnnotations([]);
   }, []);
 
   const handleDeleteLastAnnotation = useCallback(() => {
@@ -772,6 +1212,7 @@ export function App() {
     if (last.kind === 'l') setLengths((prev) => prev.filter((x) => x.id !== last.id));
     else if (last.kind === 'a') setAngles((prev) => prev.filter((x) => x.id !== last.id));
     else if (last.kind === 'r') setRois((prev) => prev.filter((x) => x.id !== last.id));
+    else if (last.kind === 't') setTextAnnotations((prev) => prev.filter((x) => x.id !== last.id));
     else setProbes((prev) => prev.filter((x) => x.id !== last.id));
   }, []);
 
@@ -822,6 +1263,7 @@ export function App() {
     setColormap('gray');
     setProjMode('thin');
     setObliqueDeg(0);
+    setObliqueTiltDeg(0);
     setTransforms({
       axial: { ...DEFAULT_TRANSFORM },
       coronal: { ...DEFAULT_TRANSFORM },
@@ -832,11 +1274,38 @@ export function App() {
     showToast('Vistas y parámetros restablecidos');
   }, [volume, showToast]);
 
+  const captureActiveDataUrl = useCallback((): string | null => {
+    return activeView === 'volume'
+      ? (capture3DRef.current?.() ?? null)
+      : (capture2DRefs.current[activeView]?.() ?? null);
+  }, [activeView]);
+
+  const handleCaptureActiveSnapshot = useCallback(
+    (caption: string) => {
+      const dataUrl = captureActiveDataUrl();
+      if (!dataUrl) {
+        showToast('No se pudo capturar la vista activa');
+        return;
+      }
+      const snap: CapturedSnapshot = {
+        id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        view: activeView,
+        caption: caption.trim() || `Vista ${activeView}`,
+        dataUrl,
+        createdAt: new Date().toISOString()
+      };
+      setSnapshots((prev) => [...prev, snap]);
+      showToast(`Captura añadida (${activeView})`);
+    },
+    [activeView, captureActiveDataUrl, showToast]
+  );
+
+  const handleRemoveSnapshot = useCallback((id: string) => {
+    setSnapshots((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
   const handleDownloadActivePng = useCallback(() => {
-    const dataUrl =
-      activeView === 'volume'
-        ? capture3DRef.current?.()
-        : capture2DRefs.current[activeView]?.();
+    const dataUrl = captureActiveDataUrl();
     if (!dataUrl) {
       showToast('No se pudo capturar la vista activa');
       return;
@@ -846,16 +1315,22 @@ export function App() {
     a.download = `tomografia-${activeView}-${Date.now()}.png`;
     a.click();
     showToast(`Captura PNG (${activeView}) guardada`);
-  }, [activeView, showToast]);
+    recordAudit('EXPORT_PNG', `Vista ${activeView}`);
+  }, [activeView, captureActiveDataUrl, showToast, recordAudit]);
+
+  const displayMeta = useMemo(
+    () => getDisplayMeta(volume.meta, anonymize),
+    [volume.meta, anonymize]
+  );
 
   const handleCopyReportSummary = useCallback(async () => {
     const lines = [
-      `RESUMEN DE ESTUDIO · ${volume.meta.patient}`,
-      `Estudio: ${volume.meta.study} · Serie: ${volume.meta.series}`,
-      `Modalidad: ${volume.meta.modality} · Matriz: ${volume.nx}×${volume.ny}×${volume.nz}`,
+      `RESUMEN DE ESTUDIO · ${displayMeta.patient}`,
+      `Estudio: ${displayMeta.study} · Serie: ${displayMeta.series}`,
+      `Modalidad: ${displayMeta.modality} · Matriz: ${volume.nx}×${volume.ny}×${volume.nz}`,
       `Vóxel: ${volume.spx.toFixed(2)}×${volume.spy.toFixed(2)}×${volume.spz.toFixed(2)} mm`,
       `Ventana: WW ${Math.round(ww)} / WL ${Math.round(wl)} HU`,
-      `Mediciones: ${lengths.length} longitudes, ${angles.length} ángulos, ${rois.length} ROI, ${probes.length} sondas`,
+      `Mediciones: ${lengths.length} longitudes, ${angles.length} ángulos, ${rois.length} ROI, ${probes.length} sondas, ${textAnnotations.length} notas`,
       ...(segments.length
         ? [
             `Estructuras aisladas (${segments.length}): ` +
@@ -869,7 +1344,24 @@ export function App() {
     } catch {
       showToast('No se pudo acceder al portapapeles');
     }
-  }, [volume, ww, wl, lengths.length, angles.length, rois.length, probes.length, segments, showToast]);
+  }, [
+    displayMeta,
+    volume.nx,
+    volume.ny,
+    volume.nz,
+    volume.spx,
+    volume.spy,
+    volume.spz,
+    ww,
+    wl,
+    lengths.length,
+    angles.length,
+    rois.length,
+    probes.length,
+    textAnnotations.length,
+    segments,
+    showToast
+  ]);
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -895,6 +1387,8 @@ export function App() {
         if (optionsModalOpen) setOptionsModalOpen(false);
         else if (tagsModalOpen) setTagsModalOpen(false);
         else if (exportModalOpen) setExportModalOpen(false);
+        else if (urologyModalOpen) setUrologyModalOpen(false);
+        else if (dicomWebModalOpen) setDicomWebModalOpen(false);
         else if (tool3D !== 'orbit') setTool3D('orbit');
         else setLayout(enabled3DRef.current ? 'quad' : 'mprStrip');
         return;
@@ -957,7 +1451,16 @@ export function App() {
         return;
       }
 
-      if (isEditing || ev.altKey || optionsModalOpen || tagsModalOpen || exportModalOpen) return;
+      if (
+        isEditing ||
+        ev.altKey ||
+        optionsModalOpen ||
+        tagsModalOpen ||
+        exportModalOpen ||
+        urologyModalOpen ||
+        dicomWebModalOpen
+      )
+        return;
 
       if (ev.key === ' ') {
         ev.preventDefault();
@@ -1034,6 +1537,8 @@ export function App() {
     volume,
     tagsModalOpen,
     exportModalOpen,
+    urologyModalOpen,
+    dicomWebModalOpen,
     optionsModalOpen,
     tool3D,
     openOptions,
@@ -1052,7 +1557,8 @@ export function App() {
     handleResetAll
   ]);
 
-  const totalAnnotations = lengths.length + angles.length + rois.length + probes.length;
+  const totalAnnotations =
+    lengths.length + angles.length + rois.length + probes.length + textAnnotations.length;
 
   const isSingleView =
     layout === 'axial' || layout === 'coronal' || layout === 'sagital' || layout === 'volume';
@@ -1067,6 +1573,7 @@ export function App() {
   }, [layout]);
 
   const shouldRenderView = (v: ViewName) => {
+    if (layout === 'compare') return false;
     if (v === 'volume' && !enabled3D) return false;
     if (layout === 'quad' || layout === 'threePlusOne') return true;
     if (layout === 'mprStrip') return v !== 'volume';
@@ -1078,9 +1585,11 @@ export function App() {
     { id: 'window', label: 'Ventana', icon: <Contrast className="w-4 h-4" />, hint: 'Arrastra ↔ WW / ↕ WL' },
     { id: 'measure', label: 'Regla', icon: <Ruler className="w-4 h-4" />, hint: 'Distancia en mm (2 clics)' },
     { id: 'angle', label: 'Ángulo', icon: <Triangle className="w-4 h-4" />, hint: 'Ángulo de 3 puntos (°)' },
-    { id: 'roi', label: 'ROI', icon: <SquareDashed className="w-4 h-4" />, hint: 'Media ± DE HU y área mm²' },
+    { id: 'roi', label: 'ROI', icon: <SquareDashed className="w-4 h-4" />, hint: 'Media ± DE HU, área, perímetro e histograma' },
     { id: 'probe', label: 'Sonda HU', icon: <Activity className="w-4 h-4" />, hint: 'Fijar marcador HU puntual' },
+    { id: 'annotate', label: 'Anotar', icon: <MessageSquarePlus className="w-4 h-4" />, hint: 'Flecha, texto o marcador clínico' },
     { id: 'segment', label: 'Aislar', icon: <Pipette className="w-4 h-4" />, hint: 'Aislar órgano o vaso por clic (Region Growing 3D)' },
+    { id: 'brush', label: 'Pincel', icon: <Brush className="w-4 h-4" />, hint: 'Pintar máscara 2D manual' },
     { id: 'pan', label: 'Desplazar', icon: <Move className="w-4 h-4" />, hint: 'Mover imagen' },
     { id: 'zoom', label: 'Zoom', icon: <Search className="w-4 h-4" />, hint: 'Arrastra ↕ o Ctrl+rueda' }
   ];
@@ -1090,7 +1599,10 @@ export function App() {
     setSettings3D((prev) => ({
       ...prev,
       renderMode:
-        prev.renderMode === 'mip' || prev.renderMode === 'minip' || prev.renderMode === 'drr'
+        prev.renderMode === 'mip' ||
+        prev.renderMode === 'minip' ||
+        prev.renderMode === 'avg' ||
+        prev.renderMode === 'drr'
           ? 'vr'
           : prev.renderMode,
       preset: presetId,
@@ -1405,7 +1917,7 @@ export function App() {
             type: 'submenu',
             id: 'window-presets',
             label: 'Ventana HU preestablecida',
-            items: WINDOW_PRESETS.map((p) => ({
+            items: allWindowPresets.map((p) => ({
               type: 'item',
               id: `win-${p.id}`,
               label: `${p.label} (${p.ww}/${p.wl})`,
@@ -1493,9 +2005,19 @@ export function App() {
           {
             type: 'item',
             id: 'reset-oblique',
-            label: 'Restablecer inclinación oblicua (0°)',
-            disabled: obliqueDeg === 0,
-            onSelect: () => setObliqueDeg(0)
+            label: 'Restablecer inclinación oblicua (0° / 0°)',
+            disabled: obliqueDeg === 0 && obliqueTiltDeg === 0,
+            onSelect: () => {
+              setObliqueDeg(0);
+              setObliqueTiltDeg(0);
+            }
+          },
+          {
+            type: 'item',
+            id: 'toggle-interp',
+            label: 'Interpolación bilineal / trilineal',
+            checked: interpolation === 'linear',
+            onSelect: () => setInterpolation((m) => (m === 'linear' ? 'nearest' : 'linear'))
           }
         ]
       },
@@ -1566,12 +2088,56 @@ export function App() {
           },
           {
             type: 'item',
+            id: 'tool-roi-c',
+            label: 'ROI Circular (mm)',
+            radio: true,
+            checked: tool === 'roi' && roiShape === 'circle',
+            onSelect: () => {
+              setRoiShape('circle');
+              setTool('roi');
+            }
+          },
+          {
+            type: 'item',
+            id: 'tool-roi-p',
+            label: 'ROI Poligonal libre',
+            radio: true,
+            checked: tool === 'roi' && roiShape === 'polygon',
+            onSelect: () => {
+              setRoiShape('polygon');
+              setTool('roi');
+            }
+          },
+          {
+            type: 'item',
             id: 'tool-probe',
             label: 'Sonda HU puntual',
             shortcut: 'P',
             radio: true,
             checked: tool === 'probe',
             onSelect: () => setTool('probe')
+          },
+          {
+            type: 'submenu',
+            id: 'tool-annotate-sub',
+            label: 'Anotaciones clínicas',
+            items: (
+              [
+                { id: 'arrow', label: 'Flecha con etiqueta' },
+                { id: 'text', label: 'Nota de texto' },
+                { id: 'marker', label: 'Marcador puntual' }
+              ] as Array<{ id: AnnotationKind; label: string }>
+            ).map((ak) => ({
+              type: 'item',
+              id: `ann-${ak.id}`,
+              label: ak.label,
+              radio: true,
+              checked: tool === 'annotate' && annotationKind === ak.id,
+              onSelect: () => {
+                setAnnotationKind(ak.id);
+                setTool('annotate');
+              }
+            }))
           },
           { type: 'separator' },
           {
@@ -1582,6 +2148,22 @@ export function App() {
             radio: true,
             checked: tool === 'segment',
             onSelect: () => setTool('segment')
+          },
+          {
+            type: 'item',
+            id: 'tool-brush',
+            label: 'Pincel de máscara 2D',
+            radio: true,
+            checked: tool === 'brush',
+            onSelect: () => setTool('brush')
+          },
+          {
+            type: 'item',
+            id: 'tool-eraser',
+            label: 'Borrador de máscara 2D',
+            radio: true,
+            checked: tool === 'eraser',
+            onSelect: () => setTool('eraser')
           },
           { type: 'separator' },
           {
@@ -1627,6 +2209,7 @@ export function App() {
                 { id: 'vr', label: 'Volumen VR sombreado' },
                 { id: 'mip', label: 'MIP 3D' },
                 { id: 'minip', label: 'MinIP 3D' },
+                { id: 'avg', label: 'AvgIP 3D (Promedio)' },
                 { id: 'drr', label: 'Rayos X (DRR)' },
                 { id: 'surface', label: 'Iso-Superficie' }
               ] as Array<{ id: RenderMode3D; label: string }>
@@ -1739,13 +2322,73 @@ export function App() {
         ]
       },
       {
+        id: 'clinic',
+        label: 'Clínica',
+        items: [
+          {
+            type: 'item',
+            id: 'clinic-compare',
+            label: 'Comparación de estudios (previo vs actual)',
+            checked: layout === 'compare',
+            onSelect: () =>
+              setLayout((cur) => (cur === 'compare' ? (enabled3D ? 'quad' : 'mprStrip') : 'compare'))
+          },
+          {
+            type: 'item',
+            id: 'clinic-add-prior',
+            label: 'Añadir estudio previo para comparar…',
+            onSelect: () => compareFileInputRef.current?.click()
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'clinic-urology',
+            label: 'Módulo de Urología (litiasis, masas, uro-TC)…',
+            onSelect: () => setUrologyModalOpen(true)
+          },
+          {
+            type: 'item',
+            id: 'clinic-report',
+            label: 'Generar informe PDF / DICOM SC / Vídeo…',
+            shortcut: 'Ctrl+E',
+            onSelect: () => setExportModalOpen(true)
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'clinic-anon',
+            label: 'Anonimizar datos del paciente (PHI)',
+            checked: anonymize,
+            onSelect: () => {
+              setAnonymize((v) => {
+                const next = !v;
+                recordAudit('TOGGLE_PHI_ANON', next ? 'Activado' : 'Desactivado');
+                return next;
+              });
+            }
+          },
+          {
+            type: 'item',
+            id: 'clinic-dicomweb',
+            label: 'Conectar DICOMweb / PACS (QIDO/WADO)…',
+            onSelect: () => setDicomWebModalOpen(true)
+          },
+          {
+            type: 'item',
+            id: 'clinic-modules',
+            label: 'Módulos, plugins IA y auditoría…',
+            onSelect: () => openOptions('modules')
+          }
+        ]
+      },
+      {
         id: 'options',
         label: 'Opciones',
         items: [
           {
             type: 'item',
             id: 'opt-prefs',
-            label: 'Preferencias del visor…',
+            label: 'Preferencias y presets W/L…',
             shortcut: 'Ctrl+,',
             onSelect: () => openOptions('preferences')
           },
@@ -1760,6 +2403,12 @@ export function App() {
             id: 'opt-perf',
             label: 'Rendimiento y motor 3D…',
             onSelect: () => openOptions('performance')
+          },
+          {
+            type: 'item',
+            id: 'opt-modules',
+            label: 'Módulos y auditoría local…',
+            onSelect: () => openOptions('modules')
           },
           { type: 'separator' },
           {
@@ -1828,8 +2477,13 @@ export function App() {
       activeTransform.flipH,
       activeTransform.flipV,
       obliqueDeg,
+      obliqueTiltDeg,
+      interpolation,
+      allWindowPresets,
+      anonymize,
       tool,
       roiShape,
+      annotationKind,
       enabled3D,
       settings3D.renderMode,
       settings3D.preset,
@@ -1838,6 +2492,7 @@ export function App() {
       settings3D.showClipBox,
       settings3D.highQuality,
       tool3D,
+      recordAudit,
       handleDownloadActivePng,
       openOptions,
       handleExitApp,
@@ -1866,7 +2521,11 @@ export function App() {
   );
 
   const sidebarSizes = SIDEBAR_WIDTH_PX[prefs.sidebarWidth];
-  const studyTitleBarLabel = `${volume.meta.patient} · ${volume.meta.study} (${volume.nx}×${volume.ny}×${volume.nz})`;
+  const studyTitleBarLabel = `${displayMeta.patient} · ${displayMeta.study} (${volume.nx}×${volume.ny}×${volume.nz})${anonymize ? ' · [PHI]' : ''}`;
+  const secondarySeries = useMemo(
+    () => loadedSeries.find((s) => s.seriesUid === compareSeriesUid) ?? null,
+    [loadedSeries, compareSeriesUid]
+  );
 
   return (
     <div
@@ -1905,6 +2564,18 @@ export function App() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files) handleFilesSelected(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={compareFileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) {
+            void handleFilesSelected(e.target.files, { mergeForCompare: true });
+          }
           e.target.value = '';
         }}
       />
@@ -1960,14 +2631,53 @@ export function App() {
               );
             })}
             {tool === 'roi' && (
-              <button
-                type="button"
-                onClick={() => setRoiShape((s) => (s === 'ellipse' ? 'rect' : 'ellipse'))}
-                title="Alternar ROI Elíptica / Rectangular"
-                className="px-2 py-1.5 rounded-md text-[11px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 whitespace-nowrap shrink-0"
-              >
-                {roiShape === 'ellipse' ? 'Elipse' : 'Rect'}
-              </button>
+              <div className="inline-flex items-center gap-0.5 bg-[#07090D] border border-emerald-500/35 rounded-md p-0.5 shrink-0">
+                {(
+                  [
+                    { id: 'ellipse', label: 'Elip' },
+                    { id: 'rect', label: 'Rect' },
+                    { id: 'circle', label: 'Círc' },
+                    { id: 'polygon', label: 'Políg' }
+                  ] as Array<{ id: RoiShape; label: string }>
+                ).map((sh) => (
+                  <button
+                    key={sh.id}
+                    type="button"
+                    onClick={() => setRoiShape(sh.id)}
+                    className={`px-1.5 py-1 rounded text-[10.5px] font-mono transition-colors ${
+                      roiShape === sh.id
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {sh.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {tool === 'annotate' && (
+              <div className="inline-flex items-center gap-0.5 bg-[#07090D] border border-amber-500/35 rounded-md p-0.5 shrink-0">
+                {(
+                  [
+                    { id: 'arrow', label: 'Flecha' },
+                    { id: 'text', label: 'Texto' },
+                    { id: 'marker', label: 'Punto' }
+                  ] as Array<{ id: AnnotationKind; label: string }>
+                ).map((ak) => (
+                  <button
+                    key={ak.id}
+                    type="button"
+                    onClick={() => setAnnotationKind(ak.id)}
+                    className={`px-1.5 py-1 rounded text-[10.5px] font-mono transition-colors ${
+                      annotationKind === ak.id
+                        ? 'bg-amber-500/25 text-amber-200'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {ak.label}
+                  </button>
+                ))}
+              </div>
             )}
           </nav>
 
@@ -2050,6 +2760,30 @@ export function App() {
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setUrologyModalOpen(true)}
+              title="Abrir módulo clínico de Urología"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-cyan-200 hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Stethoscope className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden 2xl:inline">Urología</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setLayout((cur) => (cur === 'compare' ? (enabled3D ? 'quad' : 'mprStrip') : 'compare'))
+              }
+              title="Comparación lado a lado (previo vs actual)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                layout === 'compare'
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Comparar</span>
+            </button>
           </div>
 
           {/* Primary Open CTA (single visible place in main UI; folder & ZIP also in Archivo menu) */}
@@ -2135,12 +2869,21 @@ export function App() {
               <div className="space-y-1 text-xs border-t border-b border-slate-800/80 py-2">
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Paciente</span>
-                  <span className="font-medium text-slate-200 text-right truncate">{volume.meta.patient}</span>
+                  <span className="font-medium text-slate-200 text-right truncate flex items-center gap-1">
+                    {anonymize && <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />}
+                    <span className="truncate">{displayMeta.patient}</span>
+                  </span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Estudio</span>
-                  <span className="text-slate-300 text-right truncate">{volume.meta.study}</span>
+                  <span className="text-slate-300 text-right truncate">{displayMeta.study}</span>
                 </div>
+                {displayMeta.phaseLabel && displayMeta.phaseLabel !== 'Estándar' && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Fase</span>
+                    <span className="text-cyan-300 text-right truncate">{displayMeta.phaseLabel}</span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Matriz</span>
                   <span className="font-mono text-slate-300">
@@ -2151,19 +2894,33 @@ export function App() {
                   <span className="text-slate-500">Vóxel</span>
                   <span className="font-mono text-slate-300">
                     {volume.spx.toFixed(2)}×{volume.spy.toFixed(2)}×{volume.spz.toFixed(2)} mm
+                    {volume.geometry?.irregularSpacing ? ' · ΔZ!' : ''}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Adquisición</span>
-                  <span className="font-mono text-slate-400">
-                    {volume.meta.kvp} · {volume.meta.tubeCurrent}
+                  <span className="font-mono text-slate-400 truncate">
+                    {displayMeta.kvp} · {displayMeta.tubeCurrent}
                   </span>
                 </div>
               </div>
 
               {loadProgress && (
                 <div className="p-2.5 rounded-md bg-[#141923] border border-cyan-500/40 space-y-1.5">
-                  <div className="text-[11px] text-cyan-300 font-medium">{loadProgress.message}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-cyan-300 font-medium truncate">
+                      {loadProgress.message}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelLoad}
+                      title="Cancelar carga DICOM"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-500/40 text-[10px] text-rose-200 hover:bg-rose-900/60 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                      Cancelar
+                    </button>
+                  </div>
                   <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-cyan-400 transition-all"
@@ -2186,54 +2943,101 @@ export function App() {
 
               <p className="text-[11px] text-slate-400 leading-relaxed">{loadMessage}</p>
 
-            {/* Loaded Multi-Series List */}
-            {loadedSeries.length > 0 && (
-              <div className="space-y-1 pt-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Series del estudio ({loadedSeries.length})
+              {/* Hierarchical Patient → Study → Series Browser */}
+              {loadedSeries.length > 0 && (
+                <div className="pt-1">
+                  <StudyBrowserTree
+                    seriesList={loadedSeries}
+                    activeSeriesUid={activeSeriesUid ?? ''}
+                    compareSeriesUid={compareSeriesUid}
+                    anonymize={anonymize}
+                    onSelectSeries={handleSelectSeriesByUid}
+                    onSelectCompare={handleSelectCompareUid}
+                  />
                 </div>
-                <div className="space-y-1 max-h-36 overflow-y-auto thin-scroll">
-                  {loadedSeries.map((s) => (
-                    <button
-                      key={s.seriesUid}
-                      type="button"
-                      onClick={() => handleSelectSeries(s)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded border text-xs transition-colors ${
-                        activeSeriesUid === s.seriesUid
-                          ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
-                          : 'bg-[#141923] border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="font-medium truncate">
-                        #{s.seriesNumber} · {s.seriesDesc}
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-400">
-                        {s.modality} · {s.sliceCount} cortes · {s.cols}×{s.rows}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
+              )}
+            </section>
 
           {/* Window / Level & 2D LUT */}
           <section className="space-y-2.5 pt-2 border-t border-slate-800/80">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 Ventana HU (WW / WL)
               </h2>
-              <button
-                type="button"
-                onClick={handleAutoWindow}
-                className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium"
-              >
-                Auto
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSavingPresetInline((v) => !v)}
+                  title="Guardar la ventana WW/WL actual como preset"
+                  className="inline-flex items-center gap-0.5 text-[10.5px] text-slate-400 hover:text-cyan-300 font-medium"
+                >
+                  <Plus className="w-3 h-3" />
+                  Guardar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAutoWindow}
+                  className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium"
+                >
+                  Auto
+                </button>
+              </div>
             </div>
 
+            {savingPresetInline && (
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={inlinePresetName}
+                  onChange={(e) => setInlinePresetName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && inlinePresetName.trim()) {
+                      handleSaveCustomPresets([
+                        ...customPresets,
+                        {
+                          id: `custom_${Date.now()}`,
+                          label: inlinePresetName.trim().slice(0, 20),
+                          ww: Math.round(ww),
+                          wl: Math.round(wl),
+                          isCustom: true
+                        }
+                      ]);
+                      setInlinePresetName('');
+                      setSavingPresetInline(false);
+                      showToast('Preset W/L guardado');
+                    }
+                  }}
+                  placeholder={`Nombre (${Math.round(ww)}/${Math.round(wl)})`}
+                  className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-[#141923] border border-cyan-500/50 rounded text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!inlinePresetName.trim()}
+                  onClick={() => {
+                    if (!inlinePresetName.trim()) return;
+                    handleSaveCustomPresets([
+                      ...customPresets,
+                      {
+                        id: `custom_${Date.now()}`,
+                        label: inlinePresetName.trim().slice(0, 20),
+                        ww: Math.round(ww),
+                        wl: Math.round(wl),
+                        isCustom: true
+                      }
+                    ]);
+                    setInlinePresetName('');
+                    setSavingPresetInline(false);
+                    showToast('Preset W/L guardado');
+                  }}
+                  className="px-2 py-1 rounded bg-cyan-500 text-slate-950 text-[10.5px] font-semibold disabled:opacity-40"
+                >
+                  OK
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-3 gap-1">
-              {WINDOW_PRESETS.map((p) => {
+              {allWindowPresets.map((p) => {
                 const active = Math.round(ww) === p.ww && Math.round(wl) === p.wl;
                 return (
                   <button
@@ -2246,9 +3050,11 @@ export function App() {
                     className={`px-1.5 py-1.5 rounded text-[11px] font-medium border truncate transition-colors ${
                       active
                         ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
-                        : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                        : p.isCustom
+                          ? 'bg-[#141923] border-emerald-500/35 text-emerald-200 hover:border-emerald-400'
+                          : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
                     }`}
-                    title={`${p.label}: WW ${p.ww} / WL ${p.wl}`}
+                    title={`${p.label}: WW ${p.ww} / WL ${p.wl}${p.isCustom ? ' (personalizado)' : ''}`}
                   >
                     {p.label}
                   </button>
@@ -2266,8 +3072,8 @@ export function App() {
                   id="rngWW"
                   type="range"
                   min={1}
-                  max={3000}
-                  value={ww}
+                  max={windowBounds.wwMax}
+                  value={Math.min(windowBounds.wwMax, ww)}
                   onChange={(e) => setWW(Number(e.target.value))}
                   className="w-full clinical-range"
                 />
@@ -2280,9 +3086,9 @@ export function App() {
                 <input
                   id="rngWL"
                   type="range"
-                  min={-1024}
-                  max={1400}
-                  value={wl}
+                  min={windowBounds.wlMin}
+                  max={windowBounds.wlMax}
+                  value={Math.max(windowBounds.wlMin, Math.min(windowBounds.wlMax, wl))}
                   onChange={(e) => setWL(Number(e.target.value))}
                   className="w-full clinical-range"
                 />
@@ -2361,31 +3167,83 @@ export function App() {
               </div>
             )}
 
-            <div>
-              <div className="flex justify-between text-xs mb-0.5">
-                <span className="text-slate-300">Inclinación Oblicua</span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-cyan-400">{obliqueDeg.toFixed(0)}°</span>
-                  {obliqueDeg !== 0 && (
+            <div className="space-y-2">
+              <div>
+                <div className="flex justify-between text-xs mb-0.5">
+                  <span className="text-slate-300">Oblicuo Eje 1 (Giro)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-cyan-400">{obliqueDeg.toFixed(0)}°</span>
+                    {obliqueDeg !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setObliqueDeg(0)}
+                        className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                      >
+                        0°
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-45}
+                  max={45}
+                  step={1}
+                  value={obliqueDeg}
+                  onChange={(e) => setObliqueDeg(Number(e.target.value))}
+                  className="w-full clinical-range"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-xs mb-0.5">
+                  <span className="text-slate-300">Oblicuo Eje 2 (Cabeceo)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-cyan-400">{obliqueTiltDeg.toFixed(0)}°</span>
+                    {obliqueTiltDeg !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setObliqueTiltDeg(0)}
+                        className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                      >
+                        0°
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-45}
+                  max={45}
+                  step={1}
+                  value={obliqueTiltDeg}
+                  onChange={(e) => setObliqueTiltDeg(Number(e.target.value))}
+                  className="w-full clinical-range"
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] pt-0.5">
+                <span className="text-slate-400">Interpolación</span>
+                <div className="inline-flex gap-0.5 p-0.5 bg-[#07090D] border border-slate-800 rounded">
+                  {(
+                    [
+                      { id: 'linear', label: 'Lineal' },
+                      { id: 'nearest', label: 'Vecino' }
+                    ] as Array<{ id: InterpolationMode; label: string }>
+                  ).map((im) => (
                     <button
+                      key={im.id}
                       type="button"
-                      onClick={() => setObliqueDeg(0)}
-                      className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                      onClick={() => setInterpolation(im.id)}
+                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium transition-colors ${
+                        interpolation === im.id
+                          ? 'bg-cyan-500/20 text-cyan-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
                     >
-                      0°
+                      {im.label}
                     </button>
-                  )}
+                  ))}
                 </div>
               </div>
-              <input
-                type="range"
-                min={-45}
-                max={45}
-                step={1}
-                value={obliqueDeg}
-                onChange={(e) => setObliqueDeg(Number(e.target.value))}
-                className="w-full clinical-range"
-              />
             </div>
 
             <div className="space-y-1.5 pt-1">
@@ -2488,6 +3346,13 @@ export function App() {
                   }}
                 />
               </div>
+              <button
+                type="button"
+                onClick={handleCancelLoad}
+                className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/40 text-[10.5px] text-rose-200 hover:bg-rose-900/60 shrink-0"
+              >
+                Cancelar
+              </button>
             </div>
           )}
           {!showLeftPanel && loadError && (
@@ -2502,6 +3367,28 @@ export function App() {
               </button>
             </div>
           )}
+          {layout === 'compare' ? (
+            <div className="flex-1 min-h-0 flex">
+              <CompareView
+                primaryVolume={volume}
+                secondaryVolume={secondarySeries?.volume ?? null}
+                seriesList={loadedSeries}
+                primaryUid={activeSeriesUid ?? ''}
+                secondaryUid={compareSeriesUid}
+                ww={ww}
+                wl={wl}
+                invert={invert}
+                colormap={colormap}
+                anonymize={anonymize}
+                deltas={comparisonDeltas}
+                onSelectPrimary={handleSelectSeriesByUid}
+                onSelectSecondary={(uid) => setCompareSeriesUid(uid)}
+                onOpenFilesForCompare={() => compareFileInputRef.current?.click()}
+                onChangeDeltas={handleChangeComparisonDeltas}
+                onExitCompare={() => setLayout(enabled3D ? 'quad' : 'mprStrip')}
+              />
+            </div>
+          ) : (
           <div className={`flex-1 min-h-0 ${gridClassName}`}>
             {shouldRenderView('axial') && (
               <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-1 min-h-0 flex' : 'min-h-0 flex'}>
@@ -2517,9 +3404,14 @@ export function App() {
                     projMode={projMode}
                     slabMm={slabMm}
                     obliqueDeg={obliqueDeg}
+                    obliqueTiltDeg={obliqueTiltDeg}
+                    interpolation={interpolation}
+                    monitorDpi={prefs.monitorDpi}
                     showCrosshairs={showCrosshairs}
                     tool={tool}
                     roiShape={roiShape}
+                    annotationKind={annotationKind}
+                    brushRadiusMm={brushRadiusMm}
                     isActive={activeView === 'axial'}
                     isExpanded={isSingleView && layout === 'axial'}
                     transform={transforms.axial}
@@ -2527,6 +3419,8 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    textAnnotations={textAnnotations}
+                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -2542,7 +3436,10 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onAddAnnotation={handleAddAnnotation}
                     onSegmentSeed={handleSegmentSeed}
+                    onBrushStroke={handleBrushStroke}
+                    onBrushStrokeEnd={handleBrushStrokeEnd}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -2563,9 +3460,14 @@ export function App() {
                     projMode={projMode}
                     slabMm={slabMm}
                     obliqueDeg={obliqueDeg}
+                    obliqueTiltDeg={obliqueTiltDeg}
+                    interpolation={interpolation}
+                    monitorDpi={prefs.monitorDpi}
                     showCrosshairs={showCrosshairs}
                     tool={tool}
                     roiShape={roiShape}
+                    annotationKind={annotationKind}
+                    brushRadiusMm={brushRadiusMm}
                     isActive={activeView === 'coronal'}
                     isExpanded={isSingleView && layout === 'coronal'}
                     transform={transforms.coronal}
@@ -2573,6 +3475,8 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    textAnnotations={textAnnotations}
+                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -2588,7 +3492,10 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onAddAnnotation={handleAddAnnotation}
                     onSegmentSeed={handleSegmentSeed}
+                    onBrushStroke={handleBrushStroke}
+                    onBrushStrokeEnd={handleBrushStrokeEnd}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -2609,9 +3516,14 @@ export function App() {
                     projMode={projMode}
                     slabMm={slabMm}
                     obliqueDeg={obliqueDeg}
+                    obliqueTiltDeg={obliqueTiltDeg}
+                    interpolation={interpolation}
+                    monitorDpi={prefs.monitorDpi}
                     showCrosshairs={showCrosshairs}
                     tool={tool}
                     roiShape={roiShape}
+                    annotationKind={annotationKind}
+                    brushRadiusMm={brushRadiusMm}
                     isActive={activeView === 'sagital'}
                     isExpanded={isSingleView && layout === 'sagital'}
                     transform={transforms.sagital}
@@ -2619,6 +3531,8 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    textAnnotations={textAnnotations}
+                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -2634,7 +3548,10 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onAddAnnotation={handleAddAnnotation}
                     onSegmentSeed={handleSegmentSeed}
+                    onBrushStroke={handleBrushStroke}
+                    onBrushStrokeEnd={handleBrushStrokeEnd}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -2684,6 +3601,7 @@ export function App() {
               </div>
             )}
           </div>
+          )}
 
           {isDraggingFiles && (
             <div className="absolute inset-2 z-30 rounded-lg border-2 border-dashed border-cyan-400 bg-slate-950/85 grid place-items-center pointer-events-none">
@@ -2772,6 +3690,7 @@ export function App() {
                     { id: 'vr', label: 'Volumen VR' },
                     { id: 'mip', label: 'MIP 3D' },
                     { id: 'minip', label: 'MinIP 3D' },
+                    { id: 'avg', label: 'AvgIP 3D' },
                     { id: 'drr', label: 'Rayos X' },
                     { id: 'surface', label: 'Superficie' }
                   ] as Array<{ id: RenderMode3D; label: string }>
@@ -3129,12 +4048,14 @@ export function App() {
             )}
           </section>
 
-          {/* Lightweight Organ / Vessel Isolation (3D Region Growing) */}
+          {/* Lightweight Organ / Vessel Isolation (3D Region Growing, Threshold, Brush & STL) */}
           <SegmentationPanel
-            isSegmentToolActive={tool === 'segment'}
+            activeTool={tool}
             preset={segPreset}
             toleranceHU={segToleranceHU}
             maxRadiusMm={segMaxRadiusMm}
+            brushRadiusMm={brushRadiusMm}
+            activeBrushSegId={activeBrushSegId}
             segments={segments}
             showBaseVolume={showBaseVolume}
             showOverlay2D={showSegOverlay2D}
@@ -3144,6 +4065,12 @@ export function App() {
             onSelectPreset={handleSelectSegPreset}
             onToleranceChange={setSegToleranceHU}
             onMaxRadiusChange={setSegMaxRadiusMm}
+            onBrushRadiusChange={setBrushRadiusMm}
+            onSelectBrushSeg={setActiveBrushSegId}
+            onSelectTool={setTool}
+            onCreateEmptySegment={handleCreateEmptySegment}
+            onRunThresholdSeg={handleRunThresholdSeg}
+            onExportSegSTL={handleExportSegSTL}
             onToggleBaseVolume={() => setShowBaseVolume((v) => !v)}
             onToggleOverlay2D={() => setShowSegOverlay2D((v) => !v)}
             onToggleSegVisible={handleToggleSegVisible}
@@ -3216,31 +4143,50 @@ export function App() {
                   </div>
                 ))}
 
-                {rois.map((r) => (
-                  <div
-                    key={`r-${r.id}`}
-                    className="px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs space-y-0.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-emerald-300 font-medium">
-                        ROI{r.id} · {r.view} #{r.slice + 1}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setRois((prev) => prev.filter((x) => x.id !== r.id))}
-                        className="text-slate-500 hover:text-rose-400"
-                      >
-                        ×
-                      </button>
+                {rois.map((r) => {
+                  const isHistOpen = Boolean(expandedRoiIds[r.id]);
+                  return (
+                    <div
+                      key={`r-${r.id}`}
+                      className="px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-emerald-300 font-medium truncate">
+                          ROI{r.id} ({r.shape}) · {r.view} #{r.slice + 1}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {r.histogram && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedRoiIds((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
+                              }
+                              className="text-[10px] font-mono text-slate-400 hover:text-emerald-300"
+                            >
+                              {isHistOpen ? 'Ocultar' : 'Hist.'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setRois((prev) => prev.filter((x) => x.id !== r.id))}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-300">
+                        μ {r.mean.toFixed(1)} ± {r.stdDev.toFixed(1)} HU · {r.areaMm.toFixed(1)} mm²
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-500">
+                        Perím {r.perimeterMm.toFixed(1)} mm · {r.min.toFixed(0)}/{r.max.toFixed(0)} HU · {r.count} px
+                      </div>
+                      {isHistOpen && r.histogram && (
+                        <RoiHistogramSpark histogram={r.histogram} mean={r.mean} />
+                      )}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-300">
-                      μ {r.mean.toFixed(1)} ± {r.stdDev.toFixed(1)} HU · {r.areaMm.toFixed(0)} mm²
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-500">
-                      Mín {r.min.toFixed(0)} / Máx {r.max.toFixed(0)} HU · {r.count} px
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {probes.map((p) => (
                   <div
@@ -3255,6 +4201,26 @@ export function App() {
                       type="button"
                       onClick={() => setProbes((prev) => prev.filter((x) => x.id !== p.id))}
                       className="text-slate-500 hover:text-rose-400"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+
+                {textAnnotations.map((t) => (
+                  <div
+                    key={`t-${t.id}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                  >
+                    <span className="text-amber-200 truncate">
+                      N{t.id} · {t.label} ({t.view} #{t.slice + 1})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTextAnnotations((prev) => prev.filter((x) => x.id !== t.id))
+                      }
+                      className="text-slate-500 hover:text-rose-400 shrink-0"
                     >
                       ×
                     </button>
@@ -3284,26 +4250,77 @@ export function App() {
         open={tagsModalOpen}
         meta={volume.meta}
         tags={volume.tags}
+        anonymize={anonymize}
+        onToggleAnonymize={() => setAnonymize((v) => !v)}
         onClose={() => setTagsModalOpen(false)}
       />
 
       <ExportReportModal
         open={exportModalOpen}
         volume={volume}
+        activeView={activeView}
         ww={ww}
         wl={wl}
+        invert={invert}
+        colormap={colormap}
+        projMode={projMode}
+        slabMm={slabMm}
+        cineFps={cineFps}
+        anonymize={anonymize}
         lengths={lengths}
         angles={angles}
         rois={rois}
         probes={probes}
+        textAnnotations={textAnnotations}
+        segments={segments}
+        urology={urologyData}
+        comparisonDeltas={comparisonDeltas}
+        snapshots={snapshots}
+        onToggleAnonymize={() => setAnonymize((v) => !v)}
+        onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
+        onRemoveSnapshot={handleRemoveSnapshot}
+        onCaptureActiveDataUrl={captureActiveDataUrl}
+        onAudit={recordAudit}
         onClose={() => setExportModalOpen(false)}
-        onDownloadPng={handleDownloadActivePng}
+      />
+
+      <UrologyModal
+        open={urologyModalOpen}
+        volume={volume}
+        pos={pos}
+        seriesList={loadedSeries}
+        activeSeriesUid={activeSeriesUid ?? ''}
+        lengths={lengths}
+        rois={rois}
+        segments={segments}
+        data={urologyData}
+        onChange={handleChangeUrologyData}
+        onSelectSeries={handleSelectSeriesByUid}
+        onJumpToVoxel={(voxel) => {
+          setPos(voxel);
+          setUrologyModalOpen(false);
+        }}
+        onClose={() => setUrologyModalOpen(false)}
+      />
+
+      <DicomWebModal
+        open={dicomWebModalOpen}
+        onImportFiles={(files, sourceLabel) => {
+          setDicomWebModalOpen(false);
+          void handleFilesSelected(files, { sourceLabel });
+        }}
+        onAudit={recordAudit}
+        onClose={() => setDicomWebModalOpen(false)}
       />
 
       <OptionsModal
         open={optionsModalOpen}
         activeTab={optionsTab}
         prefs={prefs}
+        customPresets={customPresets}
+        onSaveCustomPresets={handleSaveCustomPresets}
+        auditLog={auditLog}
+        onClearAuditLog={handleClearAuditLog}
         onTabChange={setOptionsTab}
         onUpdatePrefs={updatePrefs}
         onResetPrefs={handleResetPrefs}

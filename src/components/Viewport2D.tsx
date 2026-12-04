@@ -1,26 +1,41 @@
-import React, { memo, useCallback, useEffect, useRef } from 'react';
-import { FlipHorizontal2, Maximize2, Minimize2, RotateCw } from 'lucide-react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FlipHorizontal2,
+  Maximize2,
+  Minimize2,
+  RotateCw,
+  Ruler,
+  ScanSearch
+} from 'lucide-react';
 import type {
   AngleMeasurement,
+  AnnotationKind,
   ColorMapId,
   HuProbe,
+  InterpolationMode,
   LengthMeasurement,
   MprProjectionMode,
   Plane2D,
   RoiMeasurement,
+  RoiShape,
   SegmentItem,
+  TextAnnotation,
   ToolMode,
+  UreterTrackPoint,
   Viewport2DTransformState,
   VolumeData
 } from '../types/dicom';
+import { getPlaneOrientationLabels } from '../dicom/dicomGeometry';
 import { get2DColorLut } from '../utils/colormaps';
 import { setHoverVoxelInfo } from '../utils/cursorProbeStore';
 import {
+  computePolygonRoiStats,
   computeRoiStats,
   extractMprSliceHU,
   getPlaneCrossUV,
   getPlaneDims,
-  uvToVoxel
+  obliqueUVToVoxel,
+  sliceIndexToMm
 } from '../utils/mprEngine';
 import {
   hexToRgb,
@@ -41,9 +56,14 @@ interface Viewport2DProps {
   projMode: MprProjectionMode;
   slabMm: number;
   obliqueDeg: number;
+  obliqueTiltDeg?: number;
+  interpolation?: InterpolationMode;
+  monitorDpi?: number;
   showCrosshairs: boolean;
   tool: ToolMode;
-  roiShape: 'rect' | 'ellipse';
+  roiShape: RoiShape;
+  annotationKind?: AnnotationKind;
+  brushRadiusMm?: number;
   isActive: boolean;
   isExpanded: boolean;
   transform: Viewport2DTransformState;
@@ -51,6 +71,8 @@ interface Viewport2DProps {
   angles: AngleMeasurement[];
   rois: RoiMeasurement[];
   probes: HuProbe[];
+  textAnnotations?: TextAnnotation[];
+  ureterTrack?: UreterTrackPoint[];
   segMask: SegmentationMask | null;
   segMaskVersion: number;
   segments: SegmentItem[];
@@ -66,27 +88,40 @@ interface Viewport2DProps {
   onAddAngle: (m: Omit<AngleMeasurement, 'id'>) => void;
   onAddRoi: (r: Omit<RoiMeasurement, 'id'>) => void;
   onAddProbe: (p: Omit<HuProbe, 'id'>) => void;
+  onAddAnnotation?: (a: Omit<TextAnnotation, 'id'>) => void;
   onSegmentSeed: (voxel: { x: number; y: number; z: number }) => void;
+  onBrushStroke?: (plane: Plane2D, sliceIdx: number, u: number, v: number, erase: boolean) => void;
+  onBrushStrokeEnd?: () => void;
   registerCapture?: (plane: Plane2D, fn: (() => string | null) | null) => void;
 }
 
-const PLANE_META: Record<
-  Plane2D,
-  { title: string; color: string; oriT: string; oriB: string; oriL: string; oriR: string }
-> = {
-  axial: { title: 'Axial', color: '#EC4899', oriT: 'A', oriB: 'P', oriL: 'R', oriR: 'L' },
-  coronal: { title: 'Coronal', color: '#06B6D4', oriT: 'H', oriB: 'F', oriL: 'R', oriR: 'L' },
-  sagital: { title: 'Sagital', color: '#84CC16', oriT: 'H', oriB: 'F', oriL: 'A', oriR: 'P' }
+const PLANE_META: Record<Plane2D, { title: string; color: string }> = {
+  axial: { title: 'Axial', color: '#EC4899' },
+  coronal: { title: 'Coronal', color: '#06B6D4' },
+  sagital: { title: 'Sagital', color: '#84CC16' }
 };
 
 interface FitTransform {
   scaleX: number;
   scaleY: number;
+  baseFit: number;
   ox: number;
   oy: number;
   cx: number;
   cy: number;
 }
+
+interface PendingAnnotationDraft {
+  kind: AnnotationKind;
+  u1: number;
+  v1: number;
+  u2?: number;
+  v2?: number;
+  screenX: number;
+  screenY: number;
+}
+
+const NICE_SCALE_MM = [5, 10, 20, 25, 50, 100, 150, 200, 300];
 
 const Viewport2DInner: React.FC<Viewport2DProps> = ({
   plane,
@@ -99,9 +134,14 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   projMode,
   slabMm,
   obliqueDeg,
+  obliqueTiltDeg = 0,
+  interpolation = 'linear',
+  monitorDpi = 96,
   showCrosshairs,
   tool,
   roiShape,
+  annotationKind = 'arrow',
+  brushRadiusMm = 8,
   isActive,
   isExpanded,
   transform,
@@ -109,6 +149,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   angles,
   rois,
   probes,
+  textAnnotations = [],
+  ureterTrack = [],
   segMask,
   segMaskVersion,
   segments,
@@ -124,14 +166,16 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   onAddAngle,
   onAddRoi,
   onAddProbe,
+  onAddAnnotation,
   onSegmentSeed,
+  onBrushStroke,
+  onBrushStrokeEnd,
   registerCapture
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
   const imgCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Persistent preallocated offscreen buffers (zero GC churn)
   const offCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const offImageDataRef = useRef<ImageData | null>(null);
   const sliceHURef = useRef<Float32Array>(new Float32Array(0));
@@ -142,7 +186,26 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const pendingMeasureRef = useRef<{ u: number; v: number } | null>(null);
   const pendingAngleRef = useRef<Array<{ u: number; v: number }>>([]);
   const pendingRoiRef = useRef<{ u1: number; v1: number; u2: number; v2: number } | null>(null);
+  const pendingPolyRef = useRef<Array<{ u: number; v: number }>>([]);
+  const pendingArrowRef = useRef<{ u1: number; v1: number; u2: number; v2: number } | null>(null);
   const pointerMoveUVRef = useRef<{ u: number; v: number } | null>(null);
+  const brushingRef = useRef(false);
+
+  // Multi-touch pinch/pan tracking
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+
+  // Inline annotation label popover (replaces window.prompt)
+  const [annotationDraft, setAnnotationDraft] = useState<PendingAnnotationDraft | null>(null);
+  const [annotationText, setAnnotationText] = useState('');
+
   const gestureRef = useRef<{
     tool: ToolMode;
     startX: number;
@@ -158,9 +221,17 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const meta = PLANE_META[plane];
   const dims = getPlaneDims(volume, plane);
   const currentSliceIdx = pos[dims.axis];
-  const hasOblique = Math.abs(obliqueDeg) > 0.2;
+  const hasOblique = Math.abs(obliqueDeg) > 0.2 || Math.abs(obliqueTiltDeg) > 0.2;
+  const hasPhysicalSpacing = volume.geometry?.hasPhysicalSpacing !== false;
+  const isMonochrome1 = Boolean(volume.geometry?.isMonochrome1);
+  const effectiveInvert = invert !== isMonochrome1;
 
-  // Keep latest pos in ref so oblique key only triggers when oblique is active
+  const orientation = useMemo(
+    () =>
+      getPlaneOrientationLabels(volume, plane, transform.flipH, transform.flipV, transform.rot90),
+    [volume, plane, transform.flipH, transform.flipV, transform.rot90]
+  );
+
   const posRef = useRef(pos);
   posRef.current = pos;
 
@@ -168,7 +239,26 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     pendingMeasureRef.current = null;
     pendingAngleRef.current = [];
     pendingRoiRef.current = null;
-  }, [tool, volume.id]);
+    pendingPolyRef.current = [];
+    pendingArrowRef.current = null;
+    setAnnotationDraft(null);
+  }, [tool, roiShape, volume.id]);
+
+  // Escape cancels in-progress measurement/polygon/annotation
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        pendingMeasureRef.current = null;
+        pendingAngleRef.current = [];
+        pendingRoiRef.current = null;
+        pendingPolyRef.current = [];
+        pendingArrowRef.current = null;
+        setAnnotationDraft(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const computeFit = useCallback(
     (cw: number, ch: number): FitTransform => {
@@ -183,6 +273,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       return {
         scaleX: pxScaleU,
         scaleY: pxScaleV,
+        baseFit,
         ox: (cw - dims.w * pxScaleU) / 2,
         oy: (ch - dims.h * pxScaleV) / 2,
         cx: cw / 2 + transform.panX,
@@ -232,7 +323,17 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     [transform.flipH, transform.flipV, transform.rot90]
   );
 
-  // Stage C2: Draw Vector Overlay (crosshairs, rulers, angles, ROIs, probes)
+  const applyCircleBox = useCallback(
+    (u1: number, v1: number, u2: number, v2: number) => {
+      const rMm = Math.hypot((u2 - u1) * dims.su, (v2 - v1) * dims.sv);
+      const ru = rMm / Math.max(1e-4, dims.su);
+      const rv = rMm / Math.max(1e-4, dims.sv);
+      return { u1: u1 - ru, v1: v1 - rv, u2: u1 + ru, v2: v1 + rv };
+    },
+    [dims.su, dims.sv]
+  );
+
+  // Stage C2: Draw Vector Overlay
   const drawOverlay = useCallback(() => {
     const overlay = overlayCanvasRef.current;
     const t = fitRef.current;
@@ -278,8 +379,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       ctx.restore();
     }
 
-    ctx.font = '600 11.5px "IBM Plex Mono", monospace';
+    ctx.font = '600 11px "IBM Plex Mono", monospace';
 
+    // Lengths
     for (const m of lengths) {
       if (m.view !== plane || m.slice !== currentSliceIdx) continue;
       const a = imgToScreen(t, m.u1, m.v1);
@@ -302,7 +404,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2 - 10;
       const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(7, 9, 13, 0.82)';
+      ctx.fillStyle = 'rgba(7, 9, 13, 0.84)';
       ctx.fillRect(mx - tw / 2 - 5, my - 11, tw + 10, 17);
       ctx.fillStyle = '#FBBF24';
       ctx.textAlign = 'center';
@@ -318,7 +420,11 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
       if (pointerMoveUVRef.current) {
         const b = imgToScreen(t, pointerMoveUVRef.current.u, pointerMoveUVRef.current.v);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+        const liveMm = Math.hypot(
+          (pointerMoveUVRef.current.u - pendingMeasureRef.current.u) * dims.su,
+          (pointerMoveUVRef.current.v - pendingMeasureRef.current.v) * dims.sv
+        );
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
         ctx.setLineDash([4, 4]);
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -326,9 +432,17 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(7, 9, 13, 0.82)';
+        const lbl = `${liveMm.toFixed(1)} mm`;
+        const tw = ctx.measureText(lbl).width;
+        ctx.fillRect(b.x + 8, b.y - 14, tw + 8, 15);
+        ctx.fillStyle = '#FDE68A';
+        ctx.textAlign = 'left';
+        ctx.fillText(lbl, b.x + 12, b.y - 3);
       }
     }
 
+    // Angles
     for (const ang of angles) {
       if (ang.view !== plane || ang.slice !== currentSliceIdx) continue;
       const p1 = imgToScreen(t, ang.u1, ang.v1);
@@ -350,7 +464,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       }
       const label = `${ang.deg.toFixed(1)}°`;
       const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(7, 9, 13, 0.82)';
+      ctx.fillStyle = 'rgba(7, 9, 13, 0.84)';
       ctx.fillRect(p2.x + 8, p2.y - 12, tw + 10, 17);
       ctx.fillStyle = '#38BDF8';
       ctx.textAlign = 'left';
@@ -377,40 +491,69 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       }
     }
 
+    // ROIs (rect, ellipse, circle, polygon)
     const drawRoiBox = (
       u1: number,
       v1: number,
       u2: number,
       v2: number,
-      shape: 'rect' | 'ellipse',
+      shape: RoiShape,
+      pts?: Array<{ u: number; v: number }>,
       statsLabel?: string
     ) => {
-      const p1 = imgToScreen(t, Math.min(u1, u2), Math.min(v1, v2));
-      const p2 = imgToScreen(t, Math.max(u1, u2), Math.max(v1, v2));
-      const left = Math.min(p1.x, p2.x);
-      const top = Math.min(p1.y, p2.y);
-      const rw = Math.abs(p2.x - p1.x);
-      const rh = Math.abs(p2.y - p1.y);
-
       ctx.strokeStyle = '#34D399';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 3]);
-      if (shape === 'ellipse') {
+
+      let labelX = 8;
+      let labelY = 16;
+
+      if (shape === 'polygon' && pts && pts.length >= 2) {
+        const screenPts = pts.map((p) => imgToScreen(t, p.u, p.v));
         ctx.beginPath();
-        ctx.ellipse(left + rw / 2, top + rh / 2, Math.max(1, rw / 2), Math.max(1, rh / 2), 0, 0, Math.PI * 2);
+        ctx.moveTo(screenPts[0].x, screenPts[0].y);
+        for (let i = 1; i < screenPts.length; i++) ctx.lineTo(screenPts[i].x, screenPts[i].y);
+        ctx.closePath();
         ctx.stroke();
+        ctx.setLineDash([]);
+        for (const sp of screenPts) {
+          ctx.fillStyle = '#34D399';
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        labelX = Math.min(...screenPts.map((s) => s.x));
+        labelY = Math.min(...screenPts.map((s) => s.y));
       } else {
-        ctx.strokeRect(left, top, rw, rh);
+        const p1 = imgToScreen(t, Math.min(u1, u2), Math.min(v1, v2));
+        const p2 = imgToScreen(t, Math.max(u1, u2), Math.max(v1, v2));
+        const left = Math.min(p1.x, p2.x);
+        const top = Math.min(p1.y, p2.y);
+        const rw = Math.abs(p2.x - p1.x);
+        const rh = Math.abs(p2.y - p1.y);
+        if (shape === 'ellipse' || shape === 'circle') {
+          ctx.beginPath();
+          const rx = shape === 'circle' ? Math.max(1, Math.min(rw, rh) / 2) : Math.max(1, rw / 2);
+          const ry = shape === 'circle' ? rx : Math.max(1, rh / 2);
+          ctx.ellipse(left + rw / 2, top + rh / 2, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(left, top, rw, rh);
+        }
+        ctx.setLineDash([]);
+        labelX = left;
+        labelY = top;
       }
-      ctx.setLineDash([]);
 
       if (statsLabel) {
         const tw = ctx.measureText(statsLabel).width;
-        ctx.fillStyle = 'rgba(7, 9, 13, 0.85)';
-        ctx.fillRect(left, Math.max(4, top - 20), tw + 10, 17);
+        const bx = Math.max(4, Math.min(w - tw - 14, labelX));
+        const by = Math.max(4, labelY - 20);
+        ctx.fillStyle = 'rgba(7, 9, 13, 0.86)';
+        ctx.fillRect(bx, by, tw + 10, 17);
         ctx.fillStyle = '#34D399';
         ctx.textAlign = 'left';
-        ctx.fillText(statsLabel, left + 5, Math.max(16.5, top - 7.5));
+        ctx.fillText(statsLabel, bx + 5, by + 12.5);
       }
     };
 
@@ -422,15 +565,44 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         r.u2,
         r.v2,
         r.shape,
+        r.points,
         `μ ${r.mean.toFixed(0)} ± ${r.stdDev.toFixed(0)} HU · ${r.areaMm.toFixed(0)} mm²`
       );
     }
 
     if (pendingRoiRef.current) {
       const pr = pendingRoiRef.current;
-      drawRoiBox(pr.u1, pr.v1, pr.u2, pr.v2, roiShape);
+      if (roiShape === 'circle') {
+        const box = applyCircleBox(pr.u1, pr.v1, pr.u2, pr.v2);
+        drawRoiBox(box.u1, box.v1, box.u2, box.v2, 'circle');
+      } else {
+        drawRoiBox(pr.u1, pr.v1, pr.u2, pr.v2, roiShape);
+      }
     }
 
+    if (pendingPolyRef.current.length > 0) {
+      const sPts = pendingPolyRef.current.map((p) => imgToScreen(t, p.u, p.v));
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sPts[0].x, sPts[0].y);
+      for (let i = 1; i < sPts.length; i++) ctx.lineTo(sPts[i].x, sPts[i].y);
+      if (pointerMoveUVRef.current) {
+        const cur = imgToScreen(t, pointerMoveUVRef.current.u, pointerMoveUVRef.current.v);
+        ctx.lineTo(cur.x, cur.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      sPts.forEach((sp, idx) => {
+        ctx.fillStyle = idx === 0 ? '#FBBF24' : '#34D399';
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, idx === 0 ? 4.2 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    // HU Probes
     for (const pr of probes) {
       if (pr.view !== plane || pr.slice !== currentSliceIdx) continue;
       const p = imgToScreen(t, pr.u, pr.v);
@@ -451,9 +623,167 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       ctx.textAlign = 'left';
       ctx.fillText(label, p.x + 11, p.y + 3);
     }
+
+    // Text / Arrow / Marker annotations
+    const drawArrow = (hx: number, hy: number, tx: number, ty: number, color: string, label?: string) => {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      const ang = Math.atan2(hy - ty, hx - tx);
+      const headLen = 9;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(hx - headLen * Math.cos(ang - 0.42), hy - headLen * Math.sin(ang - 0.42));
+      ctx.lineTo(hx - headLen * Math.cos(ang + 0.42), hy - headLen * Math.sin(ang + 0.42));
+      ctx.closePath();
+      ctx.fill();
+      if (label) {
+        const tw = ctx.measureText(label).width;
+        const bx = tx + (tx >= hx ? 5 : -tw - 13);
+        const by = ty - 9;
+        ctx.fillStyle = 'rgba(7, 9, 13, 0.88)';
+        ctx.fillRect(bx, by, tw + 8, 16);
+        ctx.fillStyle = color;
+        ctx.textAlign = 'left';
+        ctx.fillText(label, bx + 4, by + 11.5);
+      }
+    };
+
+    for (const an of textAnnotations) {
+      if (an.view !== plane || an.slice !== currentSliceIdx) continue;
+      const p1 = imgToScreen(t, an.u1, an.v1);
+      const col = an.color || '#F472B6';
+      if (an.kind === 'arrow' && an.u2 !== undefined && an.v2 !== undefined) {
+        const p2 = imgToScreen(t, an.u2, an.v2);
+        drawArrow(p1.x, p1.y, p2.x, p2.y, col, an.label);
+      } else if (an.kind === 'marker') {
+        ctx.strokeStyle = col;
+        ctx.fillStyle = col;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        if (an.label) {
+          const tw = ctx.measureText(an.label).width;
+          ctx.fillStyle = 'rgba(7, 9, 13, 0.86)';
+          ctx.fillRect(p1.x + 8, p1.y - 8, tw + 8, 16);
+          ctx.fillStyle = col;
+          ctx.textAlign = 'left';
+          ctx.fillText(an.label, p1.x + 12, p1.y + 3.5);
+        }
+      } else {
+        const tw = ctx.measureText(an.label).width;
+        ctx.fillStyle = 'rgba(7, 9, 13, 0.86)';
+        ctx.fillRect(p1.x - 4, p1.y - 12, tw + 8, 16);
+        ctx.fillStyle = col;
+        ctx.textAlign = 'left';
+        ctx.fillText(an.label, p1.x, p1.y);
+      }
+    }
+
+    if (pendingArrowRef.current) {
+      const pa = pendingArrowRef.current;
+      const p1 = imgToScreen(t, pa.u1, pa.v1);
+      const p2 = imgToScreen(t, pa.u2, pa.v2);
+      drawArrow(p1.x, p1.y, p2.x, p2.y, '#F472B6');
+    }
+
+    // Ureter tracking waypoints (from Urology module)
+    if (ureterTrack.length > 0) {
+      for (const side of ['Derecho', 'Izquierdo'] as const) {
+        const pts = ureterTrack.filter((u) => u.side === side);
+        if (pts.length === 0) continue;
+        const color = side === 'Derecho' ? '#22D3EE' : '#F59E0B';
+        const onPlane = pts.filter((pt) => {
+          const dist =
+            plane === 'axial'
+              ? Math.abs(pt.z - currentSliceIdx)
+              : plane === 'coronal'
+                ? Math.abs(pt.y - currentSliceIdx)
+                : Math.abs(pt.x - currentSliceIdx);
+          return dist <= (plane === 'axial' ? 1 : 6);
+        });
+        for (const pt of onPlane) {
+          const uv = getPlaneCrossUV(volume, plane, pt);
+          const sp = imgToScreen(t, uv.u, uv.v);
+          ctx.save();
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = color;
+          ctx.fillRect(-3.5, -3.5, 7, 7);
+          ctx.restore();
+        }
+      }
+    }
+
+    // Live manual brush / eraser cursor preview
+    if ((tool === 'brush' || tool === 'eraser') && pointerMoveUVRef.current) {
+      const cur = imgToScreen(t, pointerMoveUVRef.current.u, pointerMoveUVRef.current.v);
+      const pxPerMm = t.scaleX / Math.max(1e-4, dims.su);
+      const radPx = Math.max(2, brushRadiusMm * pxPerMm);
+      ctx.save();
+      ctx.strokeStyle = tool === 'eraser' ? '#FB7185' : '#FACC15';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(cur.x, cur.y, radPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Calibrated physical scale bar (bottom-left above text readout)
+    if (showOverlays && hasPhysicalSpacing && w > 180 && h > 130) {
+      const pxPerMm = t.scaleX / Math.max(1e-4, dims.su);
+      if (pxPerMm > 0.05 && Number.isFinite(pxPerMm)) {
+        let chosenMm = NICE_SCALE_MM[1];
+        for (const cand of NICE_SCALE_MM) {
+          const px = cand * pxPerMm;
+          if (px >= 42 && px <= Math.min(120, w * 0.32)) {
+            chosenMm = cand;
+            break;
+          }
+          if (px < 42) chosenMm = cand;
+        }
+        const barPx = chosenMm * pxPerMm;
+        if (barPx >= 20 && barPx <= w * 0.45) {
+          const bx = 10;
+          const by = h - 34;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + barPx, by);
+          ctx.moveTo(bx, by - 4);
+          ctx.lineTo(bx, by + 2);
+          ctx.moveTo(bx + barPx, by - 4);
+          ctx.lineTo(bx + barPx, by + 2);
+          ctx.moveTo(bx + barPx / 2, by - 2.5);
+          ctx.lineTo(bx + barPx / 2, by);
+          ctx.stroke();
+          ctx.font = '500 9.5px "IBM Plex Mono", monospace';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.textAlign = 'left';
+          ctx.fillText(`${chosenMm} mm`, bx, by - 5.5);
+          ctx.restore();
+        }
+      }
+    }
   }, [
     angles,
+    applyCircleBox,
+    brushRadiusMm,
     currentSliceIdx,
+    dims.su,
+    dims.sv,
+    hasPhysicalSpacing,
     imgToScreen,
     lengths,
     meta.color,
@@ -463,10 +793,14 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     roiShape,
     rois,
     showCrosshairs,
+    showOverlays,
+    textAnnotations,
+    tool,
+    ureterTrack,
     volume
   ]);
 
-  // Stage C1: Blit offscreen RGBA canvas onto display canvas (zero pixel math!)
+  // Stage C1: Blit offscreen RGBA canvas onto display canvas
   const blitImageToScreen = useCallback(() => {
     const body = bodyRef.current;
     const canvas = imgCanvasRef.current;
@@ -494,8 +828,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, rect.width, rect.height);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingEnabled = interpolation === 'linear';
+    ctx.imageSmoothingQuality = interpolation === 'linear' ? 'high' : 'low';
 
     const t = computeFit(rect.width, rect.height);
     fitRef.current = t;
@@ -509,9 +843,18 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     ctx.restore();
 
     drawOverlay();
-  }, [computeFit, dims.h, dims.w, drawOverlay, transform.flipH, transform.flipV, transform.rot90]);
+  }, [
+    computeFit,
+    dims.h,
+    dims.w,
+    drawOverlay,
+    interpolation,
+    transform.flipH,
+    transform.flipV,
+    transform.rot90
+  ]);
 
-  // Stage B: Map sliceHU -> RGBA offscreen canvas (runs when slice data OR WW/WL/LUT changes)
+  // Stage B: Map sliceHU -> RGBA offscreen canvas
   const applyWindowToOffscreen = useCallback(() => {
     const sliceHU = sliceHURef.current;
     if (!sliceHU.length) return;
@@ -533,7 +876,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     }
     const imgData = offImageDataRef.current;
     const pixels32 = new Uint32Array(imgData.data.buffer);
-    const lut = get2DColorLut(colormap, invert);
+    const lut = get2DColorLut(colormap, effectiveInvert);
     const lut32 = new Uint32Array(lut.buffer, lut.byteOffset, 256);
 
     const low = wl - ww / 2;
@@ -547,7 +890,6 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       pixels32[i] = lut32[idx];
     }
 
-    // Optional lightweight 2D segmentation tint + crisp border overlay (skipped if no segments)
     if (
       showSegOverlay2D &&
       !hasOblique &&
@@ -582,7 +924,6 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         const w = dims.w;
         const h = dims.h;
 
-        // Precompute u -> mask coord and v -> mask coord lookup tables
         const uMap = new Int32Array(w);
         const vMap = new Int32Array(h);
         if (plane === 'axial') {
@@ -705,8 +1046,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     currentSliceIdx,
     dims.h,
     dims.w,
+    effectiveInvert,
     hasOblique,
-    invert,
     isolatedSegId,
     plane,
     segMask,
@@ -721,7 +1062,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     ww
   ]);
 
-  // Stage A: Extract slice HU (runs ONLY when this plane's slice/projection/oblique/volume changes!)
+  // Stage A: Extract slice HU
   const obliquePosKey = hasOblique ? `${pos.x},${pos.y},${pos.z}` : String(currentSliceIdx);
 
   useEffect(() => {
@@ -736,23 +1077,22 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       projMode,
       slabMm,
       obliqueDeg,
-      sliceHURef.current
+      sliceHURef.current,
+      obliqueTiltDeg,
+      interpolation
     );
     applyWindowToOffscreen();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [volume, plane, obliquePosKey, projMode, slabMm, obliqueDeg, dims.w, dims.h]);
+  }, [volume, plane, obliquePosKey, projMode, slabMm, obliqueDeg, obliqueTiltDeg, interpolation, dims.w, dims.h]);
 
-  // Re-run Stage B when WW/WL/invert/colormap changes without re-extracting slice
   useEffect(() => {
     applyWindowToOffscreen();
   }, [applyWindowToOffscreen]);
 
-  // Re-run Stage C1 when pan/zoom/flip/rotate changes without touching LUT or slice
   useEffect(() => {
     blitImageToScreen();
   }, [blitImageToScreen]);
 
-  // Re-run Stage C2 (overlay only) when orthogonal cursor pos or annotations change
   useEffect(() => {
     drawOverlay();
   }, [pos.x, pos.y, pos.z, drawOverlay]);
@@ -788,7 +1128,64 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     return () => registerCapture(plane, null);
   }, [plane, registerCapture]);
 
+  const finishPolygonRoi = useCallback(() => {
+    const pts = pendingPolyRef.current;
+    if (pts.length >= 3) {
+      const computed = computePolygonRoiStats(
+        sliceHURef.current,
+        volume,
+        plane,
+        currentSliceIdx,
+        0,
+        pts,
+        hasOblique ? obliqueDeg : undefined,
+        hasOblique ? obliqueTiltDeg : undefined
+      );
+      const { id: _ignored, ...rest } = computed;
+      void _ignored;
+      if (rest.count > 0) onAddRoi(rest);
+    }
+    pendingPolyRef.current = [];
+    drawOverlay();
+  }, [currentSliceIdx, drawOverlay, hasOblique, obliqueDeg, obliqueTiltDeg, onAddRoi, plane, volume]);
+
+  const commitAnnotationDraft = useCallback(() => {
+    if (!annotationDraft) return;
+    const label = annotationText.trim() || (annotationDraft.kind === 'marker' ? 'Hallazgo' : '');
+    if (label || annotationDraft.kind === 'arrow') {
+      onAddAnnotation?.({
+        view: plane,
+        slice: currentSliceIdx,
+        kind: annotationDraft.kind,
+        u1: annotationDraft.u1,
+        v1: annotationDraft.v1,
+        u2: annotationDraft.u2,
+        v2: annotationDraft.v2,
+        label: label || 'Flecha',
+        color: '#F472B6'
+      });
+    }
+    setAnnotationDraft(null);
+    setAnnotationText('');
+  }, [annotationDraft, annotationText, currentSliceIdx, onAddAnnotation, plane]);
+
+  const handleSetPhysical1to1 = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const t = fitRef.current;
+    if (!t || !hasPhysicalSpacing) return;
+    // Target screen pixels per physical mm based on calibrated monitor DPI (CSS px / mm = dpi / 25.4)
+    const targetPxPerMm = monitorDpi / 25.4;
+    const neededZoom = Math.max(0.35, Math.min(8, targetPxPerMm / Math.max(1e-4, t.baseFit)));
+    onTransformChange(plane, { ...transform, zoom: neededZoom, panX: 0, panY: 0 });
+  };
+
+  const handleFitScreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onTransformChange(plane, { ...transform, zoom: 1, panX: 0, panY: 0 });
+  };
+
   const handlePointerDown = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (annotationDraft) return;
     onActivate(plane);
     const body = bodyRef.current;
     const t = fitRef.current;
@@ -797,8 +1194,25 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     const rect = body.getBoundingClientRect();
     const px = ev.clientX - rect.left;
     const py = ev.clientY - rect.top;
-    const img = screenToImg(t, px, py);
 
+    // Multi-touch pinch-zoom / 2-finger pan
+    activePointersRef.current.set(ev.pointerId, { x: px, y: py });
+    if (activePointersRef.current.size === 2) {
+      const [a, b] = Array.from(activePointersRef.current.values());
+      pinchStartRef.current = {
+        dist: Math.max(10, Math.hypot(b.x - a.x, b.y - a.y)),
+        midX: (a.x + b.x) / 2,
+        midY: (a.y + b.y) / 2,
+        zoom: transform.zoom,
+        panX: transform.panX,
+        panY: transform.panY
+      };
+      gestureRef.current = null;
+      brushingRef.current = false;
+      return;
+    }
+
+    const img = screenToImg(t, px, py);
     const activeTool: ToolMode = ev.button === 1 ? 'pan' : ev.button === 2 ? 'window' : tool;
 
     gestureRef.current = {
@@ -812,20 +1226,27 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       startZoom: transform.zoom
     };
 
+    const mapVox = (u: number, v: number) =>
+      obliqueUVToVoxel(volume, plane, u, v, posRef.current, obliqueDeg, obliqueTiltDeg);
+
     if (activeTool === 'explore') {
-      onMoveCursor(uvToVoxel(volume, plane, img.u, img.v, posRef.current));
+      onMoveCursor(mapVox(img.u, img.v));
     } else if (activeTool === 'probe') {
       const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
       const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));
-      const vox = uvToVoxel(volume, plane, u, v, posRef.current);
+      const vox = mapVox(u, v);
       const hu = sliceHURef.current[v * dims.w + u] ?? 0;
       onAddProbe({ view: plane, slice: currentSliceIdx, u, v, x: vox.x, y: vox.y, z: vox.z, hu });
     } else if (activeTool === 'segment') {
       const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
       const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));
-      const vox = uvToVoxel(volume, plane, u, v, posRef.current);
+      const vox = mapVox(u, v);
       onMoveCursor(vox);
       onSegmentSeed(vox);
+    } else if (activeTool === 'brush' || activeTool === 'eraser') {
+      brushingRef.current = true;
+      onBrushStroke?.(plane, currentSliceIdx, img.u, img.v, activeTool === 'eraser');
+      drawOverlay();
     } else if (activeTool === 'measure') {
       const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
       const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));
@@ -837,6 +1258,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         onAddLength({
           view: plane,
           slice: currentSliceIdx,
+          obliqueDeg: hasOblique ? obliqueDeg : undefined,
+          obliqueTiltDeg: hasOblique ? obliqueTiltDeg : undefined,
           u1: p.u,
           v1: p.v,
           u2: u,
@@ -863,6 +1286,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         onAddAngle({
           view: plane,
           slice: currentSliceIdx,
+          obliqueDeg: hasOblique ? obliqueDeg : undefined,
+          obliqueTiltDeg: hasOblique ? obliqueTiltDeg : undefined,
           u1: p1.u,
           v1: p1.v,
           u2: p2.u,
@@ -875,8 +1300,35 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       }
       drawOverlay();
     } else if (activeTool === 'roi') {
-      pendingRoiRef.current = { u1: img.u, v1: img.v, u2: img.u, v2: img.v };
-      drawOverlay();
+      if (roiShape === 'polygon') {
+        const pts = pendingPolyRef.current;
+        if (pts.length >= 3) {
+          const firstScreen = imgToScreen(t, pts[0].u, pts[0].v);
+          if (Math.hypot(px - firstScreen.x, py - firstScreen.y) < 12) {
+            finishPolygonRoi();
+            return;
+          }
+        }
+        pts.push({ u: img.u, v: img.v });
+        drawOverlay();
+      } else {
+        pendingRoiRef.current = { u1: img.u, v1: img.v, u2: img.u, v2: img.v };
+        drawOverlay();
+      }
+    } else if (activeTool === 'annotate') {
+      if (annotationKind === 'arrow') {
+        pendingArrowRef.current = { u1: img.u, v1: img.v, u2: img.u, v2: img.v };
+        drawOverlay();
+      } else {
+        setAnnotationText('');
+        setAnnotationDraft({
+          kind: annotationKind,
+          u1: img.u,
+          v1: img.v,
+          screenX: Math.max(12, Math.min(rect.width - 196, px)),
+          screenY: Math.max(12, Math.min(rect.height - 76, py))
+        });
+      }
     }
   };
 
@@ -887,22 +1339,52 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     const rect = body.getBoundingClientRect();
     const px = ev.clientX - rect.left;
     const py = ev.clientY - rect.top;
+
+    if (activePointersRef.current.has(ev.pointerId)) {
+      activePointersRef.current.set(ev.pointerId, { x: px, y: py });
+    }
+    if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      const [a, b] = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const ps = pinchStartRef.current;
+      const nextZoom = Math.max(0.35, Math.min(8, ps.zoom * (dist / ps.dist)));
+      onTransformChange(plane, {
+        ...transform,
+        zoom: nextZoom,
+        panX: ps.panX + (midX - ps.midX),
+        panY: ps.panY + (midY - ps.midY)
+      });
+      return;
+    }
+
     const img = screenToImg(t, px, py);
     pointerMoveUVRef.current = img;
 
-    // Update external HU store directly — ZERO React re-renders of parent/viewports!
     const u = Math.round(img.u);
     const v = Math.round(img.v);
     if (u >= 0 && u < dims.w && v >= 0 && v < dims.h) {
-      const vox = uvToVoxel(volume, plane, u, v, posRef.current);
+      const vox = obliqueUVToVoxel(volume, plane, u, v, posRef.current, obliqueDeg, obliqueTiltDeg);
       const hu = sliceHURef.current[v * dims.w + u] ?? 0;
       setHoverVoxelInfo({ x: vox.x, y: vox.y, z: vox.z, hu });
     } else {
       setHoverVoxelInfo(null);
     }
 
-    if ((tool === 'measure' && pendingMeasureRef.current) || (tool === 'angle' && pendingAngleRef.current.length > 0)) {
+    if (
+      (tool === 'measure' && pendingMeasureRef.current) ||
+      (tool === 'angle' && pendingAngleRef.current.length > 0) ||
+      (tool === 'roi' && roiShape === 'polygon' && pendingPolyRef.current.length > 0) ||
+      tool === 'brush' ||
+      tool === 'eraser'
+    ) {
       drawOverlay();
+    }
+
+    if (brushingRef.current && (tool === 'brush' || tool === 'eraser')) {
+      onBrushStroke?.(plane, currentSliceIdx, img.u, img.v, tool === 'eraser');
+      return;
     }
 
     const g = gestureRef.current;
@@ -915,7 +1397,13 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       return;
     }
 
-    // Coalesce high-frequency mouse drags to animation frames
+    if (g.tool === 'annotate' && pendingArrowRef.current) {
+      pendingArrowRef.current.u2 = img.u;
+      pendingArrowRef.current.v2 = img.v;
+      drawOverlay();
+      return;
+    }
+
     if (moveRafRef.current) cancelAnimationFrame(moveRafRef.current);
     const dx = px - g.startX;
     const dy = py - g.startY;
@@ -924,7 +1412,17 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     moveRafRef.current = requestAnimationFrame(() => {
       moveRafRef.current = 0;
       if (g.tool === 'explore') {
-        onMoveCursor(uvToVoxel(volume, plane, imgCopy.u, imgCopy.v, posRef.current));
+        onMoveCursor(
+          obliqueUVToVoxel(
+            volume,
+            plane,
+            imgCopy.u,
+            imgCopy.v,
+            posRef.current,
+            obliqueDeg,
+            obliqueTiltDeg
+          )
+        );
       } else if (g.tool === 'window') {
         onWindowChange(g.startWW + dx * 2.5, g.startWL - dy * 2.5);
       } else if (g.tool === 'pan') {
@@ -936,15 +1434,28 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     });
   };
 
-  const endGesture = () => {
+  const endGesture = (ev: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(ev.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+
     if (moveRafRef.current) {
       cancelAnimationFrame(moveRafRef.current);
       moveRafRef.current = 0;
     }
+
+    if (brushingRef.current) {
+      brushingRef.current = false;
+      onBrushStrokeEnd?.();
+    }
+
     const g = gestureRef.current;
     if (g && g.tool === 'roi' && pendingRoiRef.current) {
       const pr = pendingRoiRef.current;
-      if (Math.abs(pr.u2 - pr.u1) > 1.5 && Math.abs(pr.v2 - pr.v1) > 1.5) {
+      const box =
+        roiShape === 'circle' ? applyCircleBox(pr.u1, pr.v1, pr.u2, pr.v2) : pr;
+      if (Math.abs(box.u2 - box.u1) > 1.5 && Math.abs(box.v2 - box.v1) > 1.5) {
         const computed = computeRoiStats(
           sliceHURef.current,
           volume,
@@ -952,18 +1463,45 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           currentSliceIdx,
           0,
           roiShape,
-          pr.u1,
-          pr.v1,
-          pr.u2,
-          pr.v2
+          box.u1,
+          box.v1,
+          box.u2,
+          box.v2,
+          undefined,
+          hasOblique ? obliqueDeg : undefined,
+          hasOblique ? obliqueTiltDeg : undefined
         );
         const { id: _ignored, ...rest } = computed;
         void _ignored;
-        onAddRoi(rest);
+        if (rest.count > 0) onAddRoi(rest);
       }
       pendingRoiRef.current = null;
       drawOverlay();
     }
+
+    if (g && g.tool === 'annotate' && pendingArrowRef.current) {
+      const pa = pendingArrowRef.current;
+      pendingArrowRef.current = null;
+      const body = bodyRef.current;
+      const rect = body?.getBoundingClientRect();
+      const px = rect ? ev.clientX - rect.left : 40;
+      const py = rect ? ev.clientY - rect.top : 40;
+      const dist = Math.hypot(pa.u2 - pa.u1, pa.v2 - pa.v1);
+      const u2 = dist < 2 ? pa.u1 + 14 : pa.u2;
+      const v2 = dist < 2 ? pa.v1 - 14 : pa.v2;
+      setAnnotationText('');
+      setAnnotationDraft({
+        kind: 'arrow',
+        u1: pa.u1,
+        v1: pa.v1,
+        u2,
+        v2,
+        screenX: Math.max(12, Math.min((rect?.width ?? 300) - 196, px)),
+        screenY: Math.max(12, Math.min((rect?.height ?? 300) - 76, py))
+      });
+      drawOverlay();
+    }
+
     gestureRef.current = null;
   };
 
@@ -983,6 +1521,10 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     }
   };
 
+  const slicePosMm =
+    plane === 'axial'
+      ? sliceIndexToMm(volume, currentSliceIdx)
+      : currentSliceIdx * dims.sliceSpacing;
   const projTag = projMode === 'thin' ? '' : ` · ${projMode.toUpperCase()} ${slabMm.toFixed(0)}mm`;
 
   return (
@@ -993,7 +1535,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       style={{ borderColor: isActive ? meta.color : undefined }}
       onClick={() => onActivate(plane)}
     >
-      <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0E1118] border-b border-slate-800/80 shrink-0">
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0E1118] border-b border-slate-800/80 shrink-0">
         <span
           className="text-[11px] font-bold tracking-wider uppercase whitespace-nowrap"
           style={{ color: meta.color }}
@@ -1001,8 +1543,29 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           {meta.title}
         </span>
         <span className="font-mono text-[11px] text-slate-400 ml-auto truncate">
-          {currentSliceIdx + 1}/{dims.maxSlice + 1} · {(currentSliceIdx * dims.sliceSpacing).toFixed(1)} mm{projTag}
+          {currentSliceIdx + 1}/{dims.maxSlice + 1} · {slicePosMm.toFixed(1)} mm{projTag}
         </span>
+        <button
+          type="button"
+          onClick={handleFitScreen}
+          title="Ajustar a pantalla (100%)"
+          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100 transition-colors"
+        >
+          <ScanSearch className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={handleSetPhysical1to1}
+          disabled={!hasPhysicalSpacing}
+          title={
+            hasPhysicalSpacing
+              ? `Tamaño físico real 1:1 (${monitorDpi} DPI)`
+              : 'Sin calibración PixelSpacing física'
+          }
+          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100 disabled:opacity-35 transition-colors"
+        >
+          <Ruler className="w-3 h-3" />
+        </button>
         <button
           type="button"
           onClick={(e) => {
@@ -1011,7 +1574,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           }}
           title="Voltear horizontalmente"
           className={`p-1 rounded border text-slate-400 hover:text-slate-100 transition-colors ${
-            transform.flipH ? 'border-cyan-500/60 text-cyan-400 bg-cyan-500/10' : 'border-slate-800 bg-slate-900/60'
+            transform.flipH
+              ? 'border-cyan-500/60 text-cyan-400 bg-cyan-500/10'
+              : 'border-slate-800 bg-slate-900/60'
           }`}
         >
           <FlipHorizontal2 className="w-3 h-3" />
@@ -1042,7 +1607,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
       <div
         ref={bodyRef}
-        className="relative flex-1 min-h-0 overflow-hidden touch-none cursor-crosshair select-none bg-black"
+        className={`relative flex-1 min-h-0 overflow-hidden touch-none select-none bg-black ${
+          tool === 'brush' || tool === 'eraser' ? 'cursor-none' : 'cursor-crosshair'
+        }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endGesture}
@@ -1050,36 +1617,103 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         onPointerLeave={() => {
           pointerMoveUVRef.current = null;
           setHoverVoxelInfo(null);
+          if (tool === 'brush' || tool === 'eraser') drawOverlay();
         }}
         onWheel={handleWheel}
-        onDoubleClick={() => onToggleExpand(plane)}
+        onDoubleClick={(e) => {
+          if (tool === 'roi' && roiShape === 'polygon' && pendingPolyRef.current.length >= 3) {
+            e.stopPropagation();
+            finishPolygonRoi();
+            return;
+          }
+          onToggleExpand(plane);
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={imgCanvasRef} className="absolute inset-0 w-full h-full block" />
         <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
 
+        {annotationDraft && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left: annotationDraft.screenX, top: annotationDraft.screenY }}
+            className="absolute z-20 w-48 rounded border border-slate-600 bg-[#0E121B]/95 p-2 shadow-xl"
+          >
+            <div className="text-[10px] font-semibold text-pink-300 mb-1">
+              Etiqueta ({annotationDraft.kind === 'arrow' ? 'Flecha' : annotationDraft.kind === 'marker' ? 'Marcador' : 'Texto'})
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={annotationText}
+              onChange={(e) => setAnnotationText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitAnnotationDraft();
+                } else if (e.key === 'Escape') {
+                  setAnnotationDraft(null);
+                }
+              }}
+              placeholder="Ej. Litiasis 6 mm"
+              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100 focus:outline-none focus:border-pink-400"
+            />
+            <div className="flex justify-end gap-1 mt-1.5">
+              <button
+                type="button"
+                onClick={() => setAnnotationDraft(null)}
+                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-100"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={commitAnnotationDraft}
+                className="px-2 py-0.5 rounded bg-pink-500/20 border border-pink-400/60 text-[10px] font-medium text-pink-200 hover:bg-pink-500/30"
+              >
+                Guardar
+              </button>
+            </div>
+          </div>
+        )}
+
         {showOverlays && (
           <>
             <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-              {meta.oriT}
+              {orientation.oriT}
             </span>
             <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-              {meta.oriB}
+              {orientation.oriB}
             </span>
             <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-              {meta.oriL}
+              {orientation.oriL}
             </span>
             <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-              {meta.oriR}
+              {orientation.oriR}
             </span>
 
             <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] leading-tight text-white/70 drop-shadow">
-              <div>WW {Math.round(ww)} · WL {Math.round(wl)}</div>
-              <div>{dims.w}×{dims.h} · {dims.su.toFixed(2)}mm</div>
+              <div>
+                WW {Math.round(ww)} · WL {Math.round(wl)}
+                {isMonochrome1 ? ' · M1' : ''}
+              </div>
+              <div>
+                {dims.w}×{dims.h} · {dims.su.toFixed(2)}mm
+                {!hasPhysicalSpacing ? ' (sin cal.)' : ''}
+                {volume.geometry?.irregularSpacing ? ' · ΔZ irreg.' : ''}
+              </div>
             </div>
             <div className="pointer-events-none absolute right-2 bottom-1.5 font-mono text-[10px] leading-tight text-right text-white/70 drop-shadow">
-              <div>Zoom {Math.round(transform.zoom * 100)}%</div>
-              {hasOblique && <div>Oblicuo {obliqueDeg.toFixed(0)}°</div>}
+              <div>
+                Zoom {Math.round(transform.zoom * 100)}%
+                {interpolation === 'nearest' ? ' · NN' : ''}
+              </div>
+              {hasOblique && (
+                <div>
+                  Oblicuo {obliqueDeg.toFixed(0)}° / {obliqueTiltDeg.toFixed(0)}°
+                </div>
+              )}
             </div>
           </>
         )}

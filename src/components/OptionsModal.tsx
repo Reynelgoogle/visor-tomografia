@@ -4,28 +4,45 @@ import {
   Box,
   Check,
   Copy,
+  Download,
   ExternalLink,
   Heart,
   Keyboard,
+  Layers,
   Mail,
   MessageCircle,
   PanelLeft,
+  Plus,
   RotateCcw,
   Scan,
+  ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   X
 } from 'lucide-react';
 import type { PhantomId } from '../dicom/phantoms';
+import type {
+  AuditLogEntry,
+  InterpolationMode,
+  RoiShape,
+  WindowPresetItem
+} from '../types/dicom';
 import {
   SIDEBAR_WIDTH_PX,
   type AppPreferences,
   type SidebarWidthPreset
 } from '../utils/preferences';
+import {
+  FEATURE_MODULES,
+  getAiPlugins,
+  isModuleEnabled
+} from '../utils/storagePersistence';
 
 export type OptionsModalTab =
   | 'preferences'
   | 'interface'
   | 'performance'
+  | 'modules'
   | 'shortcuts'
   | 'guide'
   | 'credits';
@@ -34,6 +51,10 @@ interface OptionsModalProps {
   open: boolean;
   activeTab: OptionsModalTab;
   prefs: AppPreferences;
+  customPresets?: WindowPresetItem[];
+  onSaveCustomPresets?: (presets: WindowPresetItem[]) => void;
+  auditLog?: AuditLogEntry[];
+  onClearAuditLog?: () => void;
   onTabChange: (tab: OptionsModalTab) => void;
   onUpdatePrefs: (patch: Partial<AppPreferences>) => void;
   onResetPrefs: () => void;
@@ -157,6 +178,7 @@ const NAV_TABS: Array<{ id: OptionsModalTab; label: string; icon: React.ReactNod
   { id: 'preferences', label: 'Preferencias', icon: <SlidersHorizontal className="w-4 h-4" /> },
   { id: 'interface', label: 'Interfaz y paneles', icon: <PanelLeft className="w-4 h-4" /> },
   { id: 'performance', label: 'Motor 3D', icon: <Box className="w-4 h-4" /> },
+  { id: 'modules', label: 'Módulos y auditoría', icon: <Layers className="w-4 h-4" /> },
   { id: 'shortcuts', label: 'Atajos de teclado', icon: <Keyboard className="w-4 h-4" /> },
   { id: 'guide', label: 'Guía rápida', icon: <BookOpen className="w-4 h-4" /> },
   { id: 'credits', label: 'Créditos y donaciones', icon: <Heart className="w-4 h-4" /> }
@@ -197,6 +219,10 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   open,
   activeTab,
   prefs,
+  customPresets = [],
+  onSaveCustomPresets,
+  auditLog = [],
+  onClearAuditLog,
   onTabChange,
   onUpdatePrefs,
   onResetPrefs,
@@ -205,8 +231,37 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onClose
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [newPresetLabel, setNewPresetLabel] = useState('');
+  const [newPresetWW, setNewPresetWW] = useState('400');
+  const [newPresetWL, setNewPresetWL] = useState('40');
 
   if (!open) return null;
+
+  const handleAddCustomPreset = () => {
+    if (!onSaveCustomPresets) return;
+    const label = newPresetLabel.trim();
+    const wwVal = Math.max(1, Math.min(8000, Math.round(Number(newPresetWW) || 400)));
+    const wlVal = Math.max(-2000, Math.min(4000, Math.round(Number(newPresetWL) || 40)));
+    if (!label) return;
+    const id = `custom_${Date.now()}`;
+    onSaveCustomPresets([
+      ...customPresets,
+      { id, label: label.slice(0, 24), ww: wwVal, wl: wlVal, isCustom: true }
+    ]);
+    setNewPresetLabel('');
+  };
+
+  const handleExportAuditJson = () => {
+    const blob = new Blob([JSON.stringify(auditLog, null, 2)], {
+      type: 'application/json'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `auditoria-visor-dicom-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleCopy = async (id: string, value: string) => {
     try {
@@ -329,25 +384,27 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 py-1 border-t border-slate-800/75 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-1 border-t border-slate-800/75 pt-3">
                     <div>
                       <div className="text-xs font-medium text-slate-200">Forma de ROI predeterminada</div>
                       <div className="text-[11px] text-slate-400">
                         Geometría activa al seleccionar la herramienta ROI.
                       </div>
                     </div>
-                    <div className="flex gap-1">
+                    <div className="flex flex-wrap gap-1">
                       {(
                         [
                           { id: 'ellipse', label: 'Elíptica' },
-                          { id: 'rect', label: 'Rectangular' }
-                        ] as Array<{ id: 'ellipse' | 'rect'; label: string }>
+                          { id: 'rect', label: 'Rectangular' },
+                          { id: 'circle', label: 'Circular' },
+                          { id: 'polygon', label: 'Poligonal' }
+                        ] as Array<{ id: RoiShape; label: string }>
                       ).map((sh) => (
                         <button
                           key={sh.id}
                           type="button"
                           onClick={() => onUpdatePrefs({ defaultRoiShape: sh.id })}
-                          className={`px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                          className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
                             prefs.defaultRoiShape === sh.id
                               ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
                               : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
@@ -356,6 +413,55 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                           {sh.label}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-1 border-t border-slate-800/75 pt-3">
+                    <div>
+                      <div className="text-xs font-medium text-slate-200">Interpolación MPR predeterminada</div>
+                      <div className="text-[11px] text-slate-400">
+                        Suavizado bilineal/trilineal frente a píxel exacto (vecino más cercano).
+                      </div>
+                    </div>
+                    <div className="flex gap-1">
+                      {(
+                        [
+                          { id: 'linear', label: 'Lineal' },
+                          { id: 'nearest', label: 'Vecino' }
+                        ] as Array<{ id: InterpolationMode; label: string }>
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => onUpdatePrefs({ defaultInterpolation: mode.id })}
+                          className={`px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                            prefs.defaultInterpolation === mode.id
+                              ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
+                              : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-800/75 pt-3">
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-medium text-slate-200">Calibración física del monitor (1:1 mm)</span>
+                      <span className="font-mono text-cyan-400">{prefs.monitorDpi} DPI</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={320}
+                      step={2}
+                      value={prefs.monitorDpi}
+                      onChange={(e) => onUpdatePrefs({ monitorDpi: Number(e.target.value) })}
+                      className="w-full clinical-range"
+                    />
+                    <div className="text-[10.5px] text-slate-500 mt-0.5">
+                      Referencia típica: 96 DPI (escritorio estándar), 110–140 DPI (portátil FHD/QHD), 160–220 DPI (HiDPI).
                     </div>
                   </div>
 
@@ -377,6 +483,12 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
                 <div className="border-t border-slate-800 pt-1">
                   <ToggleRow
+                    title="Anonimizar datos del paciente (PHI) al iniciar"
+                    description="Enmascara nombre, ID, fechas y etiquetas sensibles en pantalla, inspector DICOM y exportaciones."
+                    checked={prefs.anonymizeByDefault}
+                    onChange={(v) => onUpdatePrefs({ anonymizeByDefault: v })}
+                  />
+                  <ToggleRow
                     title="Mostrar anotaciones de esquina y orientación"
                     description="Muestra letras anatómicas (A, P, R, L, H, F), WW/WL, matriz y zoom en los cortes 2D."
                     checked={prefs.showViewportOverlays}
@@ -395,6 +507,82 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                     onChange={(v) => onUpdatePrefs({ showSegOverlay2DDefault: v })}
                   />
                 </div>
+
+                {onSaveCustomPresets && (
+                  <div className="border-t border-slate-800 pt-3 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-200">
+                        Presets personalizados de ventana HU (WW / WL)
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Se añaden al panel izquierdo y al menú Imagen → Ventana HU.
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-[1fr_76px_76px_auto] gap-1.5">
+                      <input
+                        type="text"
+                        value={newPresetLabel}
+                        onChange={(e) => setNewPresetLabel(e.target.value)}
+                        placeholder="Nombre (ej. Litiasis)"
+                        className="px-2 py-1.5 text-xs bg-[#141923] border border-slate-700 rounded text-slate-100 placeholder:text-slate-500"
+                      />
+                      <input
+                        type="number"
+                        value={newPresetWW}
+                        onChange={(e) => setNewPresetWW(e.target.value)}
+                        placeholder="WW"
+                        aria-label="Ancho WW"
+                        className="px-2 py-1.5 text-xs font-mono bg-[#141923] border border-slate-700 rounded text-slate-100"
+                      />
+                      <input
+                        type="number"
+                        value={newPresetWL}
+                        onChange={(e) => setNewPresetWL(e.target.value)}
+                        placeholder="WL"
+                        aria-label="Nivel WL"
+                        className="px-2 py-1.5 text-xs font-mono bg-[#141923] border border-slate-700 rounded text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomPreset}
+                        disabled={!newPresetLabel.trim()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 disabled:opacity-40 border border-cyan-500/50 text-xs font-medium text-cyan-200"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Añadir
+                      </button>
+                    </div>
+                    {customPresets.length === 0 ? (
+                      <div className="text-[11px] text-slate-500">
+                        Aún no hay presets personalizados guardados.
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {customPresets.map((cp) => (
+                          <div
+                            key={cp.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                          >
+                            <span className="text-slate-200 font-medium truncate">{cp.label}</span>
+                            <span className="font-mono text-[11px] text-cyan-300 ml-auto">
+                              WW {cp.ww} / WL {cp.wl}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSaveCustomPresets(customPresets.filter((x) => x.id !== cp.id))
+                              }
+                              aria-label={`Eliminar preset ${cp.label}`}
+                              className="p-1 text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -540,6 +728,134 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                     onChange={(e) => onUpdatePrefs({ defaultSegToleranceHU: Number(e.target.value) })}
                     className="w-full clinical-range"
                   />
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'modules' && (
+              <div className="space-y-5">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    Arquitectura modular, plugins y auditoría local
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Todos los módulos están desbloqueados en esta compilación local. No se ejecutan modelos IA simulados.
+                  </p>
+                </div>
+
+                <div className="space-y-2 border-t border-slate-800 pt-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">
+                    Módulos por nivel ({FEATURE_MODULES.length})
+                  </div>
+                  <div className="divide-y divide-slate-800/70 border border-slate-800 rounded-md overflow-hidden">
+                    {FEATURE_MODULES.map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-start justify-between gap-3 px-3 py-2 bg-[#0B0E15] text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-slate-100">{m.name}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{m.tier}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{m.description}</div>
+                        </div>
+                        <span
+                          className={`font-mono text-[10px] shrink-0 ${
+                            m.status === 'active' && isModuleEnabled(m.id)
+                              ? 'text-emerald-400'
+                              : 'text-amber-300'
+                          }`}
+                        >
+                          {m.status === 'active' ? 'Activo' : 'Interfaz'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-slate-800 pt-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Registro de plugins de asistencia IA externa
+                  </div>
+                  {(() => {
+                    const plugins = getAiPlugins();
+                    if (plugins.length === 0) {
+                      return (
+                        <div className="p-3 rounded-md bg-[#0B0E15] border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
+                          <strong className="text-slate-200">0 plugins externos cargados</strong> — sin
+                          modelos simulados. La estación expone el contrato{' '}
+                          <span className="font-mono text-cyan-300">registerAiPlugin()</span> para
+                          acoplar motores externos validados sin alterar el visor.
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="space-y-1">
+                        {plugins.map((pl) => (
+                          <div
+                            key={pl.id}
+                            className="flex items-center justify-between px-3 py-2 rounded bg-[#0B0E15] border border-slate-800 text-xs"
+                          >
+                            <span className="text-slate-200 font-medium">
+                              {pl.name} v{pl.version}
+                            </span>
+                            <span className="font-mono text-[10px] text-amber-300">
+                              {pl.regulatoryStatus}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="space-y-2 border-t border-slate-800 pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                      Registro de auditoría local ({auditLog.length})
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleExportAuditJson}
+                        disabled={auditLog.length === 0}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-[#141923] hover:border-slate-600 disabled:opacity-40 text-[11px] text-slate-200"
+                      >
+                        <Download className="w-3 h-3" />
+                        JSON
+                      </button>
+                      {onClearAuditLog && (
+                        <button
+                          type="button"
+                          onClick={onClearAuditLog}
+                          disabled={auditLog.length === 0}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-500/30 bg-rose-950/30 hover:bg-rose-950/50 disabled:opacity-40 text-[11px] text-rose-300"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {auditLog.length === 0 ? (
+                    <div className="text-[11px] text-slate-500">
+                      Sin eventos registrados todavía en este equipo.
+                    </div>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto thin-scroll border border-slate-800 rounded-md divide-y divide-slate-800/60 bg-[#0B0E15]">
+                      {auditLog.map((ev) => (
+                        <div key={ev.id} className="px-3 py-1.5 text-[11px] flex items-start gap-2">
+                          <span className="font-mono text-[10px] text-slate-500 shrink-0">
+                            {ev.timestamp.replace('T', ' ').slice(0, 19)}
+                          </span>
+                          <span className="font-mono text-cyan-300 shrink-0">{ev.action}</span>
+                          <span className="text-slate-300 break-words min-w-0">{ev.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

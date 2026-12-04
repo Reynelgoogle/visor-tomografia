@@ -9,9 +9,8 @@ export function setupTauriTiming(): void {
 
   const onLoad = () => {
     const windowLoadMs = Math.round(performance.now());
-    // El nombre del argumento debe coincidir con el del comando Rust
-    // (save_timing_log en src-tauri/src/main.rs).
-    invoke('save_timing_log', { window_load_ms: windowLoadMs }).catch(() => {
+    // Tauri v2 #[tauri::command] convierte parámetros snake_case a camelCase en JS.
+    invoke('save_timing_log', { windowLoadMs }).catch(() => {
       // El log es opcional: si falla, la app sigue funcionando igual.
     });
   };

@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search, ShieldCheck, X } from 'lucide-react';
 import type { DicomTagEntry, StudyMeta } from '../types/dicom';
+import { describeTransferSyntax, getDisplayMeta, getDisplayTags } from '../dicom/dicomGeometry';
 
 interface DicomTagsModalProps {
   open: boolean;
   meta: StudyMeta;
   tags: DicomTagEntry[];
+  anonymize?: boolean;
+  onToggleAnonymize?: () => void;
   onClose: () => void;
 }
 
@@ -13,22 +16,29 @@ export const DicomTagsModal: React.FC<DicomTagsModalProps> = ({
   open,
   meta,
   tags,
+  anonymize = false,
+  onToggleAnonymize,
   onClose
 }) => {
   const [query, setQuery] = useState('');
 
+  const displayMeta = useMemo(() => getDisplayMeta(meta, anonymize), [meta, anonymize]);
+  const displayTags = useMemo(() => getDisplayTags(tags, anonymize), [tags, anonymize]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return tags;
-    return tags.filter(
+    if (!q) return displayTags;
+    return displayTags.filter(
       (t) =>
         t.tag.toLowerCase().includes(q) ||
         t.name.toLowerCase().includes(q) ||
         t.value.toLowerCase().includes(q)
     );
-  }, [tags, query]);
+  }, [displayTags, query]);
 
   if (!open) return null;
+
+  const tsDesc = displayMeta.transferSyntax ? describeTransferSyntax(displayMeta.transferSyntax) : '';
 
   return (
     <div
@@ -43,22 +53,44 @@ export const DicomTagsModal: React.FC<DicomTagsModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-slate-800">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-100">
-              Metadatos DICOM · {meta.patient}
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-100 truncate">
+              Metadatos DICOM · {displayMeta.patient}
+              {anonymize && (
+                <span className="ml-2 text-[10.5px] font-medium text-emerald-300 font-mono">
+                  [PHI anonimizado]
+                </span>
+              )}
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {meta.study} · {meta.series} · {tags.length} etiquetas leídas
+            <p className="text-xs text-slate-400 mt-0.5 truncate">
+              {displayMeta.study} · {displayMeta.series} · {displayTags.length} etiquetas
+              {tsDesc ? ` · ${tsDesc}` : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
-            aria-label="Cerrar inspector DICOM"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleAnonymize && (
+              <button
+                type="button"
+                onClick={onToggleAnonymize}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                  anonymize
+                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                    : 'bg-[#141923] border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {anonymize ? 'Anonimizado' : 'Anonimizar PHI'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+              aria-label="Cerrar inspector DICOM"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="px-5 py-3 border-b border-slate-800/80 bg-[#0A0D13]">
