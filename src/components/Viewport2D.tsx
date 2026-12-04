@@ -8,6 +8,7 @@ import type {
   MprProjectionMode,
   Plane2D,
   RoiMeasurement,
+  SegmentItem,
   ToolMode,
   Viewport2DTransformState,
   VolumeData
@@ -21,6 +22,13 @@ import {
   getPlaneDims,
   uvToVoxel
 } from '../utils/mprEngine';
+import {
+  hexToRgb,
+  MASK_ERASED_BIT,
+  MASK_SEG_BITS,
+  MAX_SEGMENTS,
+  type SegmentationMask
+} from '../utils/segmentationEngine';
 
 interface Viewport2DProps {
   plane: Plane2D;
@@ -43,6 +51,11 @@ interface Viewport2DProps {
   angles: AngleMeasurement[];
   rois: RoiMeasurement[];
   probes: HuProbe[];
+  segMask: SegmentationMask | null;
+  segMaskVersion: number;
+  segments: SegmentItem[];
+  showSegOverlay2D: boolean;
+  isolatedSegId: number | null;
   onActivate: (plane: Plane2D) => void;
   onToggleExpand: (plane: Plane2D) => void;
   onMoveCursor: (nextPos: { x: number; y: number; z: number }) => void;
@@ -52,6 +65,7 @@ interface Viewport2DProps {
   onAddAngle: (m: Omit<AngleMeasurement, 'id'>) => void;
   onAddRoi: (r: Omit<RoiMeasurement, 'id'>) => void;
   onAddProbe: (p: Omit<HuProbe, 'id'>) => void;
+  onSegmentSeed: (voxel: { x: number; y: number; z: number }) => void;
   registerCapture?: (plane: Plane2D, fn: (() => string | null) | null) => void;
 }
 
@@ -94,6 +108,11 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   angles,
   rois,
   probes,
+  segMask,
+  segMaskVersion,
+  segments,
+  showSegOverlay2D,
+  isolatedSegId,
   onActivate,
   onToggleExpand,
   onMoveCursor,
@@ -103,6 +122,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   onAddAngle,
   onAddRoi,
   onAddProbe,
+  onSegmentSeed,
   registerCapture
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -524,9 +544,180 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       else if (idx > 255) idx = 255;
       pixels32[i] = lut32[idx];
     }
+
+    // Optional lightweight 2D segmentation tint + crisp border overlay (skipped if no segments)
+    if (
+      showSegOverlay2D &&
+      !hasOblique &&
+      segMask &&
+      segMask.volumeId === volume.id &&
+      segments.length > 0
+    ) {
+      const segR = new Uint8Array(MAX_SEGMENTS + 1);
+      const segG = new Uint8Array(MAX_SEGMENTS + 1);
+      const segB = new Uint8Array(MAX_SEGMENTS + 1);
+      const segOn = new Uint8Array(MAX_SEGMENTS + 1);
+      let anyVisible = false;
+      for (const s of segments) {
+        if (s.id < 1 || s.id > MAX_SEGMENTS) continue;
+        const vis = isolatedSegId !== null ? s.id === isolatedSegId : s.visible;
+        if (!vis) continue;
+        const [r, g, b] = hexToRgb(s.color);
+        segR[s.id] = r;
+        segG[s.id] = g;
+        segB[s.id] = b;
+        segOn[s.id] = 1;
+        anyVisible = true;
+      }
+
+      if (anyVisible) {
+        const bytes = imgData.data;
+        const mData = segMask.data;
+        const mNx = segMask.nx;
+        const mNy = segMask.ny;
+        const mNz = segMask.nz;
+        const mNxy = mNx * mNy;
+        const w = dims.w;
+        const h = dims.h;
+
+        // Precompute u -> mask coord and v -> mask coord lookup tables
+        const uMap = new Int32Array(w);
+        const vMap = new Int32Array(h);
+        if (plane === 'axial') {
+          const sx = mNx / volume.nx;
+          const sy = mNy / volume.ny;
+          for (let u = 0; u < w; u++) uMap[u] = Math.min(mNx - 1, Math.floor((u + 0.5) * sx));
+          for (let v = 0; v < h; v++) vMap[v] = Math.min(mNy - 1, Math.floor((v + 0.5) * sy));
+          const mz = Math.min(mNz - 1, Math.floor((currentSliceIdx + 0.5) * (mNz / volume.nz)));
+          const zBase = mz * mNxy;
+          for (let v = 0; v < h; v++) {
+            const my = vMap[v];
+            const rowMask = zBase + my * mNx;
+            const rowPix = v * w;
+            for (let u = 0; u < w; u++) {
+              const mx = uMap[u];
+              const raw = mData[rowMask + mx];
+              if ((raw & MASK_ERASED_BIT) !== 0) continue;
+              const sid = raw & MASK_SEG_BITS;
+              if (sid === 0 || sid > MAX_SEGMENTS || !segOn[sid]) continue;
+              const isEdge =
+                mx === 0 ||
+                mx === mNx - 1 ||
+                my === 0 ||
+                my === mNy - 1 ||
+                (mData[rowMask + mx - 1] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx + 1] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx - mNx] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx + mNx] & MASK_SEG_BITS) !== sid;
+              const a = isEdge ? 0.78 : 0.28;
+              const ia = 1 - a;
+              const o = (rowPix + u) * 4;
+              bytes[o] = (bytes[o] * ia + segR[sid] * a) | 0;
+              bytes[o + 1] = (bytes[o + 1] * ia + segG[sid] * a) | 0;
+              bytes[o + 2] = (bytes[o + 2] * ia + segB[sid] * a) | 0;
+            }
+          }
+        } else if (plane === 'coronal') {
+          const sx = mNx / volume.nx;
+          const sz = mNz / volume.nz;
+          for (let u = 0; u < w; u++) uMap[u] = Math.min(mNx - 1, Math.floor((u + 0.5) * sx));
+          for (let v = 0; v < h; v++) {
+            const vz = volume.nz - 1 - v;
+            vMap[v] = Math.min(mNz - 1, Math.max(0, Math.floor((vz + 0.5) * sz)));
+          }
+          const my = Math.min(mNy - 1, Math.floor((currentSliceIdx + 0.5) * (mNy / volume.ny)));
+          const yOff = my * mNx;
+          for (let v = 0; v < h; v++) {
+            const mz = vMap[v];
+            const rowMask = mz * mNxy + yOff;
+            const rowPix = v * w;
+            for (let u = 0; u < w; u++) {
+              const mx = uMap[u];
+              const raw = mData[rowMask + mx];
+              if ((raw & MASK_ERASED_BIT) !== 0) continue;
+              const sid = raw & MASK_SEG_BITS;
+              if (sid === 0 || sid > MAX_SEGMENTS || !segOn[sid]) continue;
+              const isEdge =
+                mx === 0 ||
+                mx === mNx - 1 ||
+                mz === 0 ||
+                mz === mNz - 1 ||
+                (mData[rowMask + mx - 1] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx + 1] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx - mNxy] & MASK_SEG_BITS) !== sid ||
+                (mData[rowMask + mx + mNxy] & MASK_SEG_BITS) !== sid;
+              const a = isEdge ? 0.78 : 0.28;
+              const ia = 1 - a;
+              const o = (rowPix + u) * 4;
+              bytes[o] = (bytes[o] * ia + segR[sid] * a) | 0;
+              bytes[o + 1] = (bytes[o + 1] * ia + segG[sid] * a) | 0;
+              bytes[o + 2] = (bytes[o + 2] * ia + segB[sid] * a) | 0;
+            }
+          }
+        } else {
+          const sy = mNy / volume.ny;
+          const sz = mNz / volume.nz;
+          for (let u = 0; u < w; u++) uMap[u] = Math.min(mNy - 1, Math.floor((u + 0.5) * sy));
+          for (let v = 0; v < h; v++) {
+            const vz = volume.nz - 1 - v;
+            vMap[v] = Math.min(mNz - 1, Math.max(0, Math.floor((vz + 0.5) * sz)));
+          }
+          const mx = Math.min(mNx - 1, Math.floor((currentSliceIdx + 0.5) * (mNx / volume.nx)));
+          for (let v = 0; v < h; v++) {
+            const mz = vMap[v];
+            const zOff = mz * mNxy + mx;
+            const rowPix = v * w;
+            for (let u = 0; u < w; u++) {
+              const my = uMap[u];
+              const mIdx = zOff + my * mNx;
+              const raw = mData[mIdx];
+              if ((raw & MASK_ERASED_BIT) !== 0) continue;
+              const sid = raw & MASK_SEG_BITS;
+              if (sid === 0 || sid > MAX_SEGMENTS || !segOn[sid]) continue;
+              const isEdge =
+                my === 0 ||
+                my === mNy - 1 ||
+                mz === 0 ||
+                mz === mNz - 1 ||
+                (mData[mIdx - mNx] & MASK_SEG_BITS) !== sid ||
+                (mData[mIdx + mNx] & MASK_SEG_BITS) !== sid ||
+                (mData[mIdx - mNxy] & MASK_SEG_BITS) !== sid ||
+                (mData[mIdx + mNxy] & MASK_SEG_BITS) !== sid;
+              const a = isEdge ? 0.78 : 0.28;
+              const ia = 1 - a;
+              const o = (rowPix + u) * 4;
+              bytes[o] = (bytes[o] * ia + segR[sid] * a) | 0;
+              bytes[o + 1] = (bytes[o + 1] * ia + segG[sid] * a) | 0;
+              bytes[o + 2] = (bytes[o + 2] * ia + segB[sid] * a) | 0;
+            }
+          }
+        }
+      }
+    }
+
     offCtx.putImageData(imgData, 0, 0);
     blitImageToScreen();
-  }, [blitImageToScreen, colormap, dims.h, dims.w, invert, wl, ww]);
+  }, [
+    blitImageToScreen,
+    colormap,
+    currentSliceIdx,
+    dims.h,
+    dims.w,
+    hasOblique,
+    invert,
+    isolatedSegId,
+    plane,
+    segMask,
+    segMaskVersion,
+    segments,
+    showSegOverlay2D,
+    volume.id,
+    volume.nx,
+    volume.ny,
+    volume.nz,
+    wl,
+    ww
+  ]);
 
   // Stage A: Extract slice HU (runs ONLY when this plane's slice/projection/oblique/volume changes!)
   const obliquePosKey = hasOblique ? `${pos.x},${pos.y},${pos.z}` : String(currentSliceIdx);
@@ -627,6 +818,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       const vox = uvToVoxel(volume, plane, u, v, posRef.current);
       const hu = sliceHURef.current[v * dims.w + u] ?? 0;
       onAddProbe({ view: plane, slice: currentSliceIdx, u, v, x: vox.x, y: vox.y, z: vox.z, hu });
+    } else if (activeTool === 'segment') {
+      const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
+      const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));
+      const vox = uvToVoxel(volume, plane, u, v, posRef.current);
+      onMoveCursor(vox);
+      onSegmentSeed(vox);
     } else if (activeTool === 'measure') {
       const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
       const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));

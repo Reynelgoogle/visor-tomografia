@@ -1,9 +1,21 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, RotateCcw } from 'lucide-react';
+import {
+  Crop,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  MousePointer2,
+  Power,
+  RotateCcw,
+  Scissors,
+  Undo2
+} from 'lucide-react';
 import type {
   Camera3DState,
   ClipBox,
+  SegmentItem,
   Settings3D,
+  Tool3DMode,
   VolumeData
 } from '../types/dicom';
 import {
@@ -12,6 +24,10 @@ import {
   VOLUME_HU_MIN,
   VOLUME_HU_RANGE
 } from '../utils/colormaps';
+import {
+  buildSegmentLutData,
+  type SegmentationMask
+} from '../utils/segmentationEngine';
 
 interface Viewport3DProps {
   volume: VolumeData;
@@ -21,12 +37,31 @@ interface Viewport3DProps {
   clipBox: ClipBox;
   camera: Camera3DState;
   settings: Settings3D;
+  segMask: SegmentationMask | null;
+  segMaskVersion: number;
+  segments: SegmentItem[];
+  showBaseVolume: boolean;
+  isolatedSegId: number | null;
+  tool3D: Tool3DMode;
+  undoSculptCount: number;
+  hasSculptCuts: boolean;
   isActive: boolean;
   isExpanded: boolean;
   onActivate: () => void;
   onToggleExpand: () => void;
   onCameraChange: (next: Camera3DState) => void;
   onResetCamera: () => void;
+  onTool3DChange: (mode: Tool3DMode) => void;
+  onLassoSculpt: (
+    points: Array<{ x: number; y: number }>,
+    mode: 'eraseInside' | 'keepInside',
+    camera: Camera3DState,
+    aspect: number
+  ) => void;
+  onRemoveTable: () => void;
+  onUndoSculpt: () => void;
+  onRestoreSculpt: () => void;
+  onDisable3D: () => void;
   registerCapture?: (fn: (() => string | null) | null) => void;
 }
 
@@ -46,12 +81,15 @@ precision highp sampler3D;
 
 uniform sampler3D uVol;
 uniform sampler2D uLUT;
+uniform sampler3D uMask;
+uniform sampler2D uSegLUT;
 uniform vec3 uCamPos;
 uniform vec3 uBoxMin;
 uniform vec3 uBoxMax;
 uniform vec3 uClipMin;
 uniform vec3 uClipMax;
 uniform vec3 uInvVolDims;
+uniform vec3 uInvMaskDims;
 uniform vec3 uInvVoxelSpacing;
 uniform vec3 uCursor;
 uniform vec3 uBgColor;
@@ -68,6 +106,7 @@ uniform float uSampleScale;
 uniform int uMode;
 uniform int uShowCrosshairs;
 uniform int uShowClipBox;
+uniform int uHasMask;
 
 in vec3 vPos;
 out vec4 fragColor;
@@ -90,6 +129,24 @@ vec4 estimateGradient(vec3 p) {
   float len = length(worldG);
   vec3 n = len > 0.0001 ? worldG / len : vec3(0.0, 0.0, 1.0);
   return vec4(n, rawMag);
+}
+
+// Smooth fallback normal from binary segment occupancy for isolated soft-tissue organs
+vec3 estimateMaskGradient(vec3 p, int targetSeg) {
+  vec3 e = uInvMaskDims * 1.4;
+  const vec3 k0 = vec3( 1.0, -1.0, -1.0);
+  const vec3 k1 = vec3(-1.0, -1.0,  1.0);
+  const vec3 k2 = vec3(-1.0,  1.0, -1.0);
+  const vec3 k3 = vec3( 1.0,  1.0,  1.0);
+  float f0 = int(texture(uMask, p + k0 * e).r * 255.0 + 0.5) == targetSeg ? 1.0 : 0.0;
+  float f1 = int(texture(uMask, p + k1 * e).r * 255.0 + 0.5) == targetSeg ? 1.0 : 0.0;
+  float f2 = int(texture(uMask, p + k2 * e).r * 255.0 + 0.5) == targetSeg ? 1.0 : 0.0;
+  float f3 = int(texture(uMask, p + k3 * e).r * 255.0 + 0.5) == targetSeg ? 1.0 : 0.0;
+  vec3 raw = k0 * f0 + k1 * f1 + k2 * f2 + k3 * f3;
+  vec3 g = raw * uInvVoxelSpacing;
+  vec3 worldG = vec3(g.x, g.z, -g.y);
+  float len = length(worldG);
+  return len > 0.0001 ? worldG / len : vec3(0.0, 0.0, 1.0);
 }
 
 vec3 shadeBlinnPhong(vec3 baseCol, vec3 normal, vec3 viewDir) {
@@ -158,6 +215,25 @@ void main() {
     if (stepIdx >= uSteps || t >= tf) break;
     vec3 wNorm = (ro + rd * t - uBoxMin) * invSpan;
     vec3 p = vec3(wNorm.x, 1.0 - wNorm.z, wNorm.y);
+
+    int segId = 0;
+    vec4 segInfo = vec4(0.0, 0.0, 0.0, 1.0);
+    if (uHasMask == 1) {
+      int mInt = int(texture(uMask, p).r * 255.0 + 0.5);
+      if (mInt >= 128) {
+        // Erased by 3D scissor / table removal
+        t += dt * 1.55;
+        continue;
+      }
+      segId = mInt;
+      segInfo = texelFetch(uSegLUT, ivec2(segId, 0), 0);
+      if (segInfo.a < 0.01) {
+        // Base volume hidden (isolation mode) or individual segment subtracted
+        t += dt * 1.55;
+        continue;
+      }
+    }
+
     float v = texture(uVol, p).r;
 
     if (uMode == 1) {
@@ -168,7 +244,14 @@ void main() {
       float density = max(0.0, v - 0.05);
       drrSum += density * dt * 2.1;
     } else if (uMode == 4) {
-      if (v >= uThreshold) {
+      if (segId > 0) {
+        vec4 gn = estimateGradient(p);
+        vec3 n = gn.w > 0.015 ? gn.xyz : estimateMaskGradient(p, segId);
+        vec3 shaded = shadeBlinnPhong(segInfo.rgb, n, viewDir) * uBrightness;
+        acc.rgb = mix(acc.rgb, shaded, 1.0 - acc.a);
+        acc.a = 1.0;
+        break;
+      } else if (v >= uThreshold) {
         vec3 n = estimateGradient(p).xyz;
         vec4 tfCol = texture(uLUT, vec2(v, 0.5));
         vec3 baseCol = length(tfCol.rgb) > 0.05 ? tfCol.rgb : vec3(0.92, 0.89, 0.82);
@@ -177,6 +260,33 @@ void main() {
         acc.a = 1.0;
         break;
       }
+    } else if (segId > 0) {
+      // Shaded isolated/segmented organ or vessel
+      vec3 col = segInfo.rgb;
+      if (uShowCrosshairs == 1) {
+        vec3 pd = abs(p - uCursor);
+        float dp = min(pd.x, min(pd.y, pd.z));
+        if (dp < 0.004) {
+          vec3 pc = (pd.z <= pd.x && pd.z <= pd.y)
+            ? vec3(0.92, 0.28, 0.60)
+            : (pd.y <= pd.x ? vec3(0.02, 0.71, 0.83) : vec3(0.52, 0.80, 0.09));
+          col = mix(col, pc, 0.45);
+        }
+      }
+      if (uShading > 0.01) {
+        vec4 gn = estimateGradient(p);
+        vec3 mNorm = estimateMaskGradient(p, segId);
+        float blendW = smoothstep(0.006, 0.035, gn.w);
+        vec3 combined = normalize(mix(mNorm, gn.xyz, blendW * 0.75) + vec3(0.0, 0.0, 0.0001));
+        col = shadeBlinnPhong(col, combined, viewDir);
+      }
+      float depthAtten = mix(1.0, 1.0 - acc.a * 0.28, uShading);
+      col *= uBrightness * depthAtten;
+      float aRef = clamp(segInfo.a * 0.82, 0.0, 1.0);
+      float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uSampleScale * 0.75);
+      acc.rgb += (1.0 - acc.a) * alpha * col;
+      acc.a += (1.0 - acc.a) * alpha;
+      if (acc.a > 0.985) break;
     } else {
       vec4 tfCol = texture(uLUT, vec2(v, 0.5));
       float a = tfCol.a;
@@ -213,7 +323,7 @@ void main() {
         // the current sample spacing so the result does not depend on uSteps
         // and so a 2-3 voxel bone shell actually becomes opaque.
         float aRef = clamp(a * boundaryWeight * uOpacity, 0.0, 1.0);
-        float alpha = 1.0 - pow(max(1.0 - aRef, 0.0), dt * uSampleScale);
+        float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uSampleScale);
         acc.rgb += (1.0 - acc.a) * alpha * col;
         acc.a += (1.0 - acc.a) * alpha;
         if (acc.a > 0.985) break;
@@ -420,16 +530,31 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   clipBox,
   camera,
   settings,
+  segMask,
+  segMaskVersion,
+  segments,
+  showBaseVolume,
+  isolatedSegId,
+  tool3D,
+  undoSculptCount,
+  hasSculptCuts,
   isActive,
   isExpanded,
   onActivate,
   onToggleExpand,
   onCameraChange,
   onResetCamera,
+  onTool3DChange,
+  onLassoSculpt,
+  onRemoveTable,
+  onUndoSculpt,
+  onRestoreSculpt,
+  onDisable3D,
   registerCapture
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lassoCanvasRef = useRef<HTMLCanvasElement>(null);
   const [glError, setGlError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
@@ -446,6 +571,8 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     prog: WebGLProgram;
     volTex: WebGLTexture;
     lutTex: WebGLTexture;
+    maskTex: WebGLTexture;
+    segLutTex: WebGLTexture;
     vbo: WebGLBuffer;
     supportsFloatLinear: boolean;
     uniforms: Record<string, WebGLUniformLocation | null>;
@@ -453,6 +580,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   } | null>(null);
 
   const draggingRef = useRef<{ x: number; y: number } | null>(null);
+  const lassoPointsRef = useRef<Array<{ x: number; y: number }> | null>(null);
   const interactingRef = useRef(false);
   const dragRafRef = useRef<number>(0);
   const refineTimerRef = useRef<number>(0);
@@ -464,6 +592,12 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     nx: volume.nx,
     ny: volume.ny,
     nz: volume.nz
+  });
+  const maskDimsRef = useRef<{ nx: number; ny: number; nz: number; active: boolean }>({
+    nx: 1,
+    ny: 1,
+    nz: 1,
+    active: false
   });
 
   const propsRef = useRef({ volume, pos, ww, wl, clipBox, settings });
@@ -558,16 +692,39 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
     const volTex = gl.createTexture();
     const lutTex = gl.createTexture();
-    if (!volTex || !lutTex) return;
+    const maskTex = gl.createTexture();
+    const segLutTex = gl.createTexture();
+    if (!volTex || !lutTex || !maskTex || !segLutTex) return;
+
+    // Seed tiny 1x1x1 dummy mask & 256x1 segment LUT so WebGL2 samplers are always complete
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, maskTex);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, segLutTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const defaultSegLut = new Uint8Array(256 * 4);
+    defaultSegLut[3] = 255;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, defaultSegLut);
 
     const supportsFloatLinear = Boolean(gl.getExtension('OES_texture_float_linear'));
 
     const uniformNames = [
       'uMVP', 'uCamPos', 'uBoxMin', 'uBoxMax', 'uClipMin', 'uClipMax',
-      'uInvVolDims', 'uInvVoxelSpacing', 'uCursor', 'uBgColor',
+      'uInvVolDims', 'uInvMaskDims', 'uInvVoxelSpacing', 'uCursor', 'uBgColor',
       'uThreshold', 'uOpacity', 'uShading', 'uBrightness', 'uEdgeBoost',
       'uLow', 'uHigh', 'uSteps', 'uSampleScale', 'uMode', 'uShowCrosshairs', 'uShowClipBox',
-      'uVol', 'uLUT'
+      'uHasMask', 'uVol', 'uLUT', 'uMask', 'uSegLUT'
     ];
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
     for (const name of uniformNames) {
@@ -655,6 +812,14 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         Math.max(gpuDimsRef.current.nx, gpuDimsRef.current.ny, gpuDimsRef.current.nz)
       );
 
+      gl.uniform3f(
+        uniforms.uInvMaskDims,
+        1 / Math.max(1, maskDimsRef.current.nx),
+        1 / Math.max(1, maskDimsRef.current.ny),
+        1 / Math.max(1, maskDimsRef.current.nz)
+      );
+      gl.uniform1i(uniforms.uHasMask, maskDimsRef.current.active ? 1 : 0);
+
       gl.uniform1i(uniforms.uMode, MODE_MAP[st.renderMode] ?? 0);
       gl.uniform1i(uniforms.uShowCrosshairs, st.showCrosshairs ? 1 : 0);
       gl.uniform1i(uniforms.uShowClipBox, st.showClipBox ? 1 : 0);
@@ -667,6 +832,14 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       gl.bindTexture(gl.TEXTURE_2D, lutTex);
       gl.uniform1i(uniforms.uLUT, 1);
 
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_3D, maskTex);
+      gl.uniform1i(uniforms.uMask, 2);
+
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, segLutTex);
+      gl.uniform1i(uniforms.uSegLUT, 3);
+
       gl.drawArrays(gl.TRIANGLES, 0, 36);
     };
 
@@ -675,6 +848,8 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       prog,
       volTex,
       lutTex,
+      maskTex,
+      segLutTex,
       vbo,
       supportsFloatLinear,
       uniforms,
@@ -699,6 +874,8 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       canvas.removeEventListener('webglcontextrestored', onRestored);
       gl.deleteTexture(volTex);
       gl.deleteTexture(lutTex);
+      gl.deleteTexture(maskTex);
+      gl.deleteTexture(segLutTex);
       gl.deleteBuffer(vbo);
       gl.deleteProgram(prog);
       glStateRef.current = null;
@@ -831,6 +1008,57 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     scheduleRefine();
   }, [settings.preset, settings.thresholdHU, settings.contrastScale, scheduleRefine]);
 
+  // Upload compact 3D segmentation / scissor mask texture only when mutated
+  useEffect(() => {
+    const st = glStateRef.current;
+    if (!st) return;
+    const { gl, maskTex, draw } = st;
+
+    const isActive =
+      Boolean(segMask) &&
+      segMask!.volumeId === volume.id &&
+      (segments.length > 0 || segMask!.erasedCount > 0 || !showBaseVolume || isolatedSegId !== null);
+
+    if (!segMask || segMask.volumeId !== volume.id || !isActive) {
+      maskDimsRef.current = { nx: 1, ny: 1, nz: 1, active: false };
+      draw(false);
+      return;
+    }
+
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, maskTex);
+    gl.texImage3D(
+      gl.TEXTURE_3D,
+      0,
+      gl.R8,
+      segMask.nx,
+      segMask.ny,
+      segMask.nz,
+      0,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      segMask.data
+    );
+    maskDimsRef.current = { nx: segMask.nx, ny: segMask.ny, nz: segMask.nz, active: true };
+    draw(false);
+  }, [segMask, segMaskVersion, volume.id, segments.length, showBaseVolume, isolatedSegId]);
+
+  // Upload 256x1 segment color / visibility / isolation LUT
+  useEffect(() => {
+    const st = glStateRef.current;
+    if (!st) return;
+    const { gl, segLutTex, draw } = st;
+    const lutBytes = buildSegmentLutData(segments, showBaseVolume, isolatedSegId);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, segLutTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lutBytes);
+    if (maskDimsRef.current.active || segments.length > 0 || !showBaseVolume || isolatedSegId !== null) {
+      draw(true);
+      scheduleRefine();
+    }
+  }, [segments, showBaseVolume, isolatedSegId, scheduleRefine]);
+
   // Redraw when clipBox or shading/opacity/mode/quality settings change (interactive + HD pass)
   useEffect(() => {
     const st = glStateRef.current;
@@ -903,11 +1131,61 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     return () => registerCapture(null);
   }, [registerCapture]);
 
+  const drawLassoOverlay = useCallback(
+    (pts: Array<{ x: number; y: number }> | null, mode: Tool3DMode) => {
+      const ov = lassoCanvasRef.current;
+      const body = bodyRef.current;
+      if (!ov || !body) return;
+      const rect = body.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const pw = Math.max(2, Math.round(rect.width * dpr));
+      const ph = Math.max(2, Math.round(rect.height * dpr));
+      if (ov.width !== pw || ov.height !== ph) {
+        ov.width = pw;
+        ov.height = ph;
+      }
+      const ctx = ov.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      if (!pts || pts.length < 2) return;
+
+      const isErase = mode === 'eraseInside';
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x * rect.width, pts[0].y * rect.height);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x * rect.width, pts[i].y * rect.height);
+      }
+      ctx.closePath();
+      ctx.fillStyle = isErase ? 'rgba(244, 63, 94, 0.22)' : 'rgba(6, 182, 212, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = isErase ? '#FB7185' : '#22D3EE';
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.restore();
+    },
+    []
+  );
+
   const handlePointerDown = (ev: React.PointerEvent<HTMLDivElement>) => {
     onActivate();
     const body = bodyRef.current;
     if (!body) return;
     body.setPointerCapture(ev.pointerId);
+
+    // Right or middle button always orbits even when 3D scissor mode is active
+    const useLasso = tool3D !== 'orbit' && ev.button === 0;
+    if (useLasso) {
+      const rect = body.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+      lassoPointsRef.current = [{ x: nx, y: ny }];
+      drawLassoOverlay(lassoPointsRef.current, tool3D);
+      return;
+    }
+
     draggingRef.current = { x: ev.clientX, y: ev.clientY };
     interactingRef.current = true;
     if (refineTimerRef.current) {
@@ -917,6 +1195,21 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   };
 
   const handlePointerMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (lassoPointsRef.current) {
+      const body = bodyRef.current;
+      if (!body) return;
+      const rect = body.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const ny = Math.max(0, Math.min(1, (ev.clientY - rect.top) / Math.max(1, rect.height)));
+      const pts = lassoPointsRef.current;
+      const last = pts[pts.length - 1];
+      if (Math.hypot((nx - last.x) * rect.width, (ny - last.y) * rect.height) >= 4) {
+        pts.push({ x: nx, y: ny });
+        drawLassoOverlay(pts, tool3D);
+      }
+      return;
+    }
+
     if (!draggingRef.current) return;
     const dx = ev.clientX - draggingRef.current.x;
     const dy = ev.clientY - draggingRef.current.y;
@@ -939,6 +1232,29 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   };
 
   const endDrag = () => {
+    if (lassoPointsRef.current) {
+      const pts = lassoPointsRef.current;
+      lassoPointsRef.current = null;
+      drawLassoOverlay(null, tool3D);
+      const body = bodyRef.current;
+      if (body && pts.length >= 3 && tool3D !== 'orbit') {
+        const rect = body.getBoundingClientRect();
+        const aspect = Math.max(0.05, rect.width / Math.max(1, rect.height));
+        // Ignore accidental tiny clicks
+        let minX = 1, maxX = 0, minY = 1, maxY = 0;
+        for (const p of pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        if ((maxX - minX) * rect.width > 10 && (maxY - minY) * rect.height > 10) {
+          onLassoSculpt(pts, tool3D, { ...localCameraRef.current }, aspect);
+        }
+      }
+      return;
+    }
+
     if (draggingRef.current) {
       draggingRef.current = null;
       interactingRef.current = false;
@@ -1024,22 +1340,117 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         >
           {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
         </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDisable3D();
+          }}
+          title="Desactivar vista 3D para ahorrar memoria y GPU"
+          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition-colors"
+        >
+          <Power className="w-3 h-3" />
+        </button>
+      </div>
+
+      {/* Compact 3D Sculpt / Scissor Bar */}
+      <div
+        className="flex items-center gap-1 px-2 py-1 bg-[#0A0D13] border-b border-slate-800/70 overflow-x-auto shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={() => onTool3DChange('orbit')}
+          title="Orbitar volumen 3D"
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            tool3D === 'orbit'
+              ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
+              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+          }`}
+        >
+          <MousePointer2 className="w-3 h-3" />
+          Orbitar
+        </button>
+        <button
+          type="button"
+          onClick={() => onTool3DChange(tool3D === 'eraseInside' ? 'orbit' : 'eraseInside')}
+          title="Dibuja un lazo y borra todo lo de adentro (mesa, costillas, pared)"
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            tool3D === 'eraseInside'
+              ? 'bg-rose-500/20 border-rose-500/60 text-rose-300'
+              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+          }`}
+        >
+          <Scissors className="w-3 h-3" />
+          Cortar dentro
+        </button>
+        <button
+          type="button"
+          onClick={() => onTool3DChange(tool3D === 'keepInside' ? 'orbit' : 'keepInside')}
+          title="Dibuja un lazo y conserva solo el interior para aislar una zona"
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            tool3D === 'keepInside'
+              ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-300'
+              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+          }`}
+        >
+          <Crop className="w-3 h-3" />
+          Dejar dentro
+        </button>
+
+        <div className="h-3.5 w-px bg-slate-800 mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          onClick={onRemoveTable}
+          title="Elimina automáticamente mesa del tomógrafo e islas desconectadas del cuerpo"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-amber-500/50 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Eraser className="w-3 h-3" />
+          Quitar mesa
+        </button>
+
+        {undoSculptCount > 0 && (
+          <button
+            type="button"
+            onClick={onUndoSculpt}
+            title="Deshacer último recorte 3D"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-slate-300 hover:text-amber-300 hover:bg-slate-800/60 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Undo2 className="w-3 h-3" />
+            Deshacer
+          </button>
+        )}
+        {hasSculptCuts && (
+          <button
+            type="button"
+            onClick={onRestoreSculpt}
+            title="Restaurar todos los recortes de tijera 3D"
+            className="px-1.5 py-0.5 rounded text-[10.5px] text-slate-400 hover:text-slate-100 underline whitespace-nowrap shrink-0"
+          >
+            Restaurar
+          </button>
+        )}
       </div>
 
       <div
         ref={bodyRef}
-        className="relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing select-none"
+        className={`relative flex-1 min-h-0 overflow-hidden touch-none select-none ${
+          tool3D === 'orbit' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+        }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onWheel={handleWheel}
-        onDoubleClick={onToggleExpand}
+        onDoubleClick={tool3D === 'orbit' ? onToggleExpand : undefined}
+        onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
+        <canvas ref={lassoCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none z-10" />
 
         {(glError || contextLost) && (
-          <div className="absolute inset-0 grid place-items-center bg-slate-950/90 p-6 text-center text-xs text-slate-300 z-10">
+          <div className="absolute inset-0 grid place-items-center bg-slate-950/90 p-6 text-center text-xs text-slate-300 z-20">
             {contextLost ? 'Contexto WebGL2 suspendido. Restaurando…' : glError}
           </div>
         )}
@@ -1047,7 +1458,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         {/* 3D Anatomical Orientation Gizmo (updated directly via DOM refs) */}
         <svg
           viewBox="-26 -26 52 52"
-          className="pointer-events-none absolute top-2 right-2 w-12 h-12 drop-shadow"
+          className="pointer-events-none absolute top-2 right-2 w-12 h-12 drop-shadow z-10"
           aria-hidden="true"
         >
           <circle cx="0" cy="0" r="23" fill="rgba(7,9,13,0.55)" stroke="rgba(148,163,184,0.22)" strokeWidth="1" />
@@ -1059,8 +1470,12 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           <text ref={axisHTextRef} x={initH.x * 1.18} y={initH.y * 1.18 + 3} fontSize="7" fontFamily="monospace" fontWeight="700" fill="#84CC16" textAnchor="middle">H</text>
         </svg>
 
-        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] text-white/70 bg-black/45 px-1.5 py-0.5 rounded">
-          Arrastra para orbitar · Rueda para zoom
+        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] text-white/70 bg-black/50 px-1.5 py-0.5 rounded z-10">
+          {tool3D === 'orbit'
+            ? 'Arrastra para orbitar · Rueda para zoom'
+            : tool3D === 'eraseInside'
+            ? 'Traza un lazo para borrar interior · Clic derecho orbita'
+            : 'Traza un lazo para conservar solo el interior · Clic derecho orbita'}
         </div>
       </div>
     </section>

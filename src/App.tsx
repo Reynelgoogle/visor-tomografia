@@ -13,7 +13,9 @@ import {
   Layers,
   Move,
   Pause,
+  Pipette,
   Play,
+  Power,
   RotateCcw,
   Ruler,
   Scan,
@@ -28,6 +30,7 @@ import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
 import { generatePhantomVolume, type PhantomId } from './dicom/phantoms';
 import { DicomTagsModal } from './components/DicomTagsModal';
 import { ExportReportModal } from './components/ExportReportModal';
+import { SegmentationPanel } from './components/SegmentationPanel';
 import { Viewport2D } from './components/Viewport2D';
 import { Viewport3D } from './components/Viewport3D';
 import type {
@@ -43,7 +46,10 @@ import type {
   Plane2D,
   RenderMode3D,
   RoiMeasurement,
+  SegmentItem,
+  SegmentPresetId,
   Settings3D,
+  Tool3DMode,
   ToolMode,
   TransferPreset3DId,
   ViewName,
@@ -58,6 +64,20 @@ import {
 } from './utils/colormaps';
 import { getPlaneDims, sampleVoxel } from './utils/mprEngine';
 import { getHoverVoxelInfo, subscribeHoverVoxel } from './utils/cursorProbeStore';
+import {
+  applyLassoSculpt3D,
+  clearAllSegmentsFromMask,
+  clearSegmentFromMask,
+  createSegmentationMask,
+  MAX_SEGMENTS,
+  removeScannerTable3D,
+  restoreAllSculptCuts,
+  runRegionGrowing3D,
+  SEGMENT_PALETTE,
+  SEGMENT_PRESETS,
+  undoLastSculptCut,
+  type SegmentationMask
+} from './utils/segmentationEngine';
 
 const DEFAULT_CLIP_BOX: ClipBox = {
   xMin: 0,
@@ -142,7 +162,9 @@ export function App() {
   const [tool, setTool] = useState<ToolMode>('explore');
   const [roiShape, setRoiShape] = useState<'rect' | 'ellipse'>('ellipse');
   const [activeView, setActiveView] = useState<ViewName>('axial');
-  const [layout, setLayout] = useState<LayoutMode>('quad');
+  // Start in 1x3 MPR with 3D disabled for fast startup and low GPU memory in PC/Tauri
+  const [enabled3D, setEnabled3D] = useState<boolean>(false);
+  const [layout, setLayout] = useState<LayoutMode>('mprStrip');
 
   const [cinePlaying, setCinePlaying] = useState<boolean>(false);
   const [cineFps, setCineFps] = useState<number>(12);
@@ -155,6 +177,7 @@ export function App() {
 
   const [camera3D, setCamera3D] = useState<Camera3DState>(DEFAULT_CAMERA);
   const [clipBox, setClipBox] = useState<ClipBox>(DEFAULT_CLIP_BOX);
+  const [tool3D, setTool3D] = useState<Tool3DMode>('orbit');
   const [settings3D, setSettings3D] = useState<Settings3D>({
     renderMode: 'vr',
     preset: 'bone',
@@ -170,6 +193,18 @@ export function App() {
     highQuality: true,
     bgMode: 'black'
   });
+
+  // Lightweight 3D segmentation & lasso sculpt state (mask is lazily allocated on first use)
+  const segMaskRef = useRef<SegmentationMask | null>(null);
+  const [segMaskVersion, setSegMaskVersion] = useState<number>(0);
+  const [segments, setSegments] = useState<SegmentItem[]>([]);
+  const [segPreset, setSegPreset] = useState<SegmentPresetId>('organ');
+  const [segToleranceHU, setSegToleranceHU] = useState<number>(28);
+  const [segMaxRadiusMm, setSegMaxRadiusMm] = useState<number>(70);
+  const [showBaseVolume, setShowBaseVolume] = useState<boolean>(true);
+  const [showSegOverlay2D, setShowSegOverlay2D] = useState<boolean>(true);
+  const [isolatedSegId, setIsolatedSegId] = useState<number | null>(null);
+  const [segNotice, setSegNotice] = useState<string | null>(null);
 
   const [lengths, setLengths] = useState<LengthMeasurement[]>([]);
   const [angles, setAngles] = useState<AngleMeasurement[]>([]);
@@ -201,10 +236,14 @@ export function App() {
     capture3DRef.current = fn;
   }, []);
 
+  const enabled3DRef = useRef(enabled3D);
+  enabled3DRef.current = enabled3D;
+
   // Stable callbacks so React.memo on Viewport2D & Viewport3D skips cross-viewport re-renders
   const handleActivate2D = useCallback((plane: Plane2D) => setActiveView(plane), []);
   const handleToggleExpand2D = useCallback(
-    (plane: Plane2D) => setLayout((cur) => (cur === plane ? 'quad' : plane)),
+    (plane: Plane2D) =>
+      setLayout((cur) => (cur === plane ? (enabled3DRef.current ? 'quad' : 'mprStrip') : plane)),
     []
   );
   const handleWindowChange = useCallback((nextWW: number, nextWL: number) => {
@@ -237,6 +276,203 @@ export function App() {
   );
   const handleResetCamera3D = useCallback(() => setCamera3D(DEFAULT_CAMERA), []);
 
+  const handleEnable3D = useCallback((targetLayout: LayoutMode = 'quad') => {
+    setEnabled3D(true);
+    setLayout(targetLayout);
+    if (targetLayout === 'volume') setActiveView('volume');
+  }, []);
+
+  const handleDisable3D = useCallback(() => {
+    setSettings3D((prev) => (prev.autoSpin ? { ...prev, autoSpin: false } : prev));
+    setTool3D('orbit');
+    setEnabled3D(false);
+    setLayout((cur) => (cur === 'quad' || cur === 'threePlusOne' || cur === 'volume' ? 'mprStrip' : cur));
+    setActiveView((cur) => (cur === 'volume' ? 'axial' : cur));
+  }, []);
+
+  // Refs for latest segmentation params so handleSegmentSeed keeps a stable reference for React.memo
+  const segParamsRef = useRef({
+    volume,
+    segments,
+    segPreset,
+    segToleranceHU,
+    segMaxRadiusMm,
+    clipBox
+  });
+  segParamsRef.current = {
+    volume,
+    segments,
+    segPreset,
+    segToleranceHU,
+    segMaxRadiusMm,
+    clipBox
+  };
+
+  const ensureSegMask = useCallback((vol: VolumeData): SegmentationMask => {
+    if (!segMaskRef.current || segMaskRef.current.volumeId !== vol.id) {
+      segMaskRef.current = createSegmentationMask(vol);
+    }
+    return segMaskRef.current;
+  }, []);
+
+  const handleSelectSegPreset = useCallback((presetId: SegmentPresetId) => {
+    setSegPreset(presetId);
+    const cfg = SEGMENT_PRESETS.find((p) => p.id === presetId);
+    if (cfg) {
+      setSegToleranceHU(cfg.toleranceHU);
+      setSegMaxRadiusMm(cfg.defaultRadiusMm);
+    }
+  }, []);
+
+  const handleSegmentSeed = useCallback(
+    (voxel: { x: number; y: number; z: number }) => {
+      const { volume: vol, segments: curSegs, segPreset: presetId, segToleranceHU: tol, segMaxRadiusMm: maxR } =
+        segParamsRef.current;
+      const usedIds = new Set(curSegs.map((s) => s.id));
+      let nextId = 0;
+      for (let id = 1; id <= MAX_SEGMENTS; id++) {
+        if (!usedIds.has(id)) {
+          nextId = id;
+          break;
+        }
+      }
+      if (nextId === 0) {
+        setSegNotice(`Máximo de ${MAX_SEGMENTS} estructuras alcanzado. Elimina una para agregar otra.`);
+        return;
+      }
+
+      const cfg = SEGMENT_PRESETS.find((p) => p.id === presetId) ?? SEGMENT_PRESETS[SEGMENT_PRESETS.length - 1];
+      const mask = ensureSegMask(vol);
+      const res = runRegionGrowing3D(vol, mask, {
+        seedX: voxel.x,
+        seedY: voxel.y,
+        seedZ: voxel.z,
+        segmentId: nextId,
+        toleranceHU: tol,
+        minHU: cfg.minHU,
+        maxHU: cfg.maxHU,
+        maxRadiusMm: maxR
+      });
+
+      if (res.voxelCount === 0) {
+        setSegNotice('Esa zona fue recortada con la tijera 3D. Restaura el recorte o haz clic en otra área.');
+        return;
+      }
+
+      const color =
+        curSegs.some((s) => s.color === cfg.defaultColor)
+          ? SEGMENT_PALETTE[(nextId - 1) % SEGMENT_PALETTE.length]
+          : cfg.defaultColor;
+      const sameCount = curSegs.filter((s) => s.preset === presetId).length;
+      const name = sameCount === 0 ? cfg.defaultName : `${cfg.defaultName} ${sameCount + 1}`;
+
+      const item: SegmentItem = {
+        id: nextId,
+        name,
+        preset: presetId,
+        color,
+        visible: true,
+        opacity: 0.92,
+        voxelCount: res.voxelCount,
+        volumeMl: res.volumeMl,
+        meanHU: res.meanHU,
+        seedHU: res.seedHU
+      };
+
+      setSegments((prev) => [...prev, item]);
+      setSegMaskVersion(mask.version);
+      const volText = res.volumeMl < 10 ? res.volumeMl.toFixed(2) : res.volumeMl.toFixed(1);
+      setSegNotice(
+        res.capped
+          ? `${name}: ${volText} mL (límite alcanzado; reduce tolerancia o radio).`
+          : `${name}: ${volText} mL · semilla ${Math.round(res.seedHU)} HU`
+      );
+    },
+    [ensureSegMask]
+  );
+
+  const handleLassoSculpt = useCallback(
+    (
+      points: Array<{ x: number; y: number }>,
+      mode: 'eraseInside' | 'keepInside',
+      camera: Camera3DState,
+      aspect: number
+    ) => {
+      const { volume: vol, clipBox: cb } = segParamsRef.current;
+      const mask = ensureSegMask(vol);
+      const count = applyLassoSculpt3D(vol, mask, camera, aspect, points, mode, cb);
+      if (count > 0) {
+        setSegMaskVersion(mask.version);
+      }
+    },
+    [ensureSegMask]
+  );
+
+  const handleRemoveTable = useCallback(() => {
+    const { volume: vol } = segParamsRef.current;
+    const mask = ensureSegMask(vol);
+    const removed = removeScannerTable3D(vol, mask);
+    if (removed > 0) {
+      setSegMaskVersion(mask.version);
+      setSegNotice(`Mesa / islas eliminadas (${removed.toLocaleString()} vóxeles). Reversible con Deshacer.`);
+    } else {
+      setSegNotice('No se encontraron islas desconectadas del cuerpo para eliminar.');
+    }
+  }, [ensureSegMask]);
+
+  const handleUndoSculpt = useCallback(() => {
+    const mask = segMaskRef.current;
+    if (!mask) return;
+    if (undoLastSculptCut(mask)) {
+      setSegMaskVersion(mask.version);
+    }
+  }, []);
+
+  const handleRestoreSculpt = useCallback(() => {
+    const mask = segMaskRef.current;
+    if (!mask) return;
+    restoreAllSculptCuts(mask);
+    setSegMaskVersion(mask.version);
+  }, []);
+
+  const handleToggleSegVisible = useCallback((id: number) => {
+    setSegments((prev) => prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s)));
+  }, []);
+
+  const handleToggleSegIsolate = useCallback((id: number) => {
+    setIsolatedSegId((cur) => (cur === id ? null : id));
+  }, []);
+
+  const handleSegOpacityChange = useCallback((id: number, opacity: number) => {
+    setSegments((prev) => prev.map((s) => (s.id === id ? { ...s, opacity } : s)));
+  }, []);
+
+  const handleSegRename = useCallback((id: number, name: string) => {
+    setSegments((prev) => prev.map((s) => (s.id === id ? { ...s, name } : s)));
+  }, []);
+
+  const handleDeleteSeg = useCallback((id: number) => {
+    const mask = segMaskRef.current;
+    if (mask) {
+      clearSegmentFromMask(mask, id);
+      setSegMaskVersion(mask.version);
+    }
+    setSegments((prev) => prev.filter((s) => s.id !== id));
+    setIsolatedSegId((cur) => (cur === id ? null : cur));
+  }, []);
+
+  const handleClearAllSegs = useCallback(() => {
+    const mask = segMaskRef.current;
+    if (mask) {
+      clearAllSegmentsFromMask(mask);
+      setSegMaskVersion(mask.version);
+    }
+    setSegments([]);
+    setIsolatedSegId(null);
+    setShowBaseVolume(true);
+    setSegNotice(null);
+  }, []);
+
   const applyVolume = useCallback((nextVol: VolumeData) => {
     setVolume(nextVol);
     setPos({
@@ -252,6 +488,13 @@ export function App() {
       sagital: { ...DEFAULT_TRANSFORM }
     });
     setClipBox(DEFAULT_CLIP_BOX);
+    setTool3D('orbit');
+    segMaskRef.current = null;
+    setSegMaskVersion(0);
+    setSegments([]);
+    setIsolatedSegId(null);
+    setShowBaseVolume(true);
+    setSegNotice(null);
     setLengths([]);
     setAngles([]);
     setRois([]);
@@ -351,7 +594,8 @@ export function App() {
       if (ev.key === 'Escape') {
         if (tagsModalOpen) setTagsModalOpen(false);
         else if (exportModalOpen) setExportModalOpen(false);
-        else setLayout('quad');
+        else if (tool3D !== 'orbit') setTool3D('orbit');
+        else setLayout(enabled3DRef.current ? 'quad' : 'mprStrip');
         return;
       }
       if (ev.key === ' ') {
@@ -378,7 +622,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeView, volume, tagsModalOpen, exportModalOpen]);
+  }, [activeView, volume, tagsModalOpen, exportModalOpen, tool3D]);
 
   const handleResetAll = () => {
     setCinePlaying(false);
@@ -429,6 +673,7 @@ export function App() {
   }, [layout]);
 
   const shouldRenderView = (v: ViewName) => {
+    if (v === 'volume' && !enabled3D) return false;
     if (layout === 'quad' || layout === 'threePlusOne') return true;
     if (layout === 'mprStrip') return v !== 'volume';
     return layout === v;
@@ -441,6 +686,7 @@ export function App() {
     { id: 'angle', label: 'Ángulo', icon: <Triangle className="w-4 h-4" />, hint: 'Ángulo de 3 puntos (°)' },
     { id: 'roi', label: 'ROI', icon: <SquareDashed className="w-4 h-4" />, hint: 'Media ± DE HU y área mm²' },
     { id: 'probe', label: 'Sonda HU', icon: <Activity className="w-4 h-4" />, hint: 'Fijar marcador HU puntual' },
+    { id: 'segment', label: 'Aislar', icon: <Pipette className="w-4 h-4" />, hint: 'Aislar órgano o vaso por clic (Region Growing 3D)' },
     { id: 'pan', label: 'Desplazar', icon: <Move className="w-4 h-4" />, hint: 'Mover imagen' },
     { id: 'zoom', label: 'Zoom', icon: <Search className="w-4 h-4" />, hint: 'Arrastra ↕ o Ctrl+rueda' }
   ];
@@ -595,22 +841,25 @@ export function App() {
         <div className="flex items-center gap-1 p-0.5 bg-[#07090D] border border-slate-800 rounded-md shrink-0">
           {(
             [
-              { id: 'quad', label: '2×2' },
-              { id: 'threePlusOne', label: '3+1 3D' },
-              { id: 'mprStrip', label: '1×3 MPR' },
-              { id: 'volume', label: '3D' }
-            ] as Array<{ id: LayoutMode; label: string }>
+              { id: 'mprStrip', label: '1×3 MPR', needs3D: false },
+              { id: 'quad', label: '2×2 + 3D', needs3D: true },
+              { id: 'threePlusOne', label: '3+1 3D', needs3D: true },
+              { id: 'volume', label: 'Solo 3D', needs3D: true }
+            ] as Array<{ id: LayoutMode; label: string; needs3D: boolean }>
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => {
+                if (item.needs3D && !enabled3D) setEnabled3D(true);
                 setLayout(item.id);
                 if (item.id === 'volume') setActiveView('volume');
               }}
               className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 layout === item.id
-                  ? 'bg-cyan-500/20 text-cyan-300'
+                  ? item.needs3D
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-cyan-500/20 text-cyan-300'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
@@ -1068,6 +1317,11 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    segMask={segMaskRef.current}
+                    segMaskVersion={segMaskVersion}
+                    segments={segments}
+                    showSegOverlay2D={showSegOverlay2D}
+                    isolatedSegId={isolatedSegId}
                     onActivate={handleActivate2D}
                     onToggleExpand={handleToggleExpand2D}
                     onMoveCursor={setPos}
@@ -1077,6 +1331,7 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onSegmentSeed={handleSegmentSeed}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -1107,6 +1362,11 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    segMask={segMaskRef.current}
+                    segMaskVersion={segMaskVersion}
+                    segments={segments}
+                    showSegOverlay2D={showSegOverlay2D}
+                    isolatedSegId={isolatedSegId}
                     onActivate={handleActivate2D}
                     onToggleExpand={handleToggleExpand2D}
                     onMoveCursor={setPos}
@@ -1116,6 +1376,7 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onSegmentSeed={handleSegmentSeed}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -1146,6 +1407,11 @@ export function App() {
                     angles={angles}
                     rois={rois}
                     probes={probes}
+                    segMask={segMaskRef.current}
+                    segMaskVersion={segMaskVersion}
+                    segments={segments}
+                    showSegOverlay2D={showSegOverlay2D}
+                    isolatedSegId={isolatedSegId}
                     onActivate={handleActivate2D}
                     onToggleExpand={handleToggleExpand2D}
                     onMoveCursor={setPos}
@@ -1155,6 +1421,7 @@ export function App() {
                     onAddAngle={handleAddAngle}
                     onAddRoi={handleAddRoi}
                     onAddProbe={handleAddProbe}
+                    onSegmentSeed={handleSegmentSeed}
                     registerCapture={registerCapture2D}
                   />
                 </div>
@@ -1178,12 +1445,26 @@ export function App() {
                     clipBox={clipBox}
                     camera={camera3D}
                     settings={settings3D}
+                    segMask={segMaskRef.current}
+                    segMaskVersion={segMaskVersion}
+                    segments={segments}
+                    showBaseVolume={showBaseVolume}
+                    isolatedSegId={isolatedSegId}
+                    tool3D={tool3D}
+                    undoSculptCount={segMaskRef.current?.undoStack.length ?? 0}
+                    hasSculptCuts={(segMaskRef.current?.erasedCount ?? 0) > 0}
                     isActive={activeView === 'volume'}
                     isExpanded={isSingleView && layout === 'volume'}
                     onActivate={handleActivate3D}
                     onToggleExpand={handleToggleExpand3D}
                     onCameraChange={setCamera3D}
                     onResetCamera={handleResetCamera3D}
+                    onTool3DChange={setTool3D}
+                    onLassoSculpt={handleLassoSculpt}
+                    onRemoveTable={handleRemoveTable}
+                    onUndoSculpt={handleUndoSculpt}
+                    onRestoreSculpt={handleRestoreSculpt}
+                    onDisable3D={handleDisable3D}
                     registerCapture={registerCapture3D}
                   />
                 </div>
@@ -1211,25 +1492,63 @@ export function App() {
           {/* Live Voxel HU Readout (subscribed independently so hover never re-renders viewports) */}
           <CursorTelemetry volume={volume} pos={pos} />
 
-          {/* 3D Reconstruction Studio */}
+          {/* 3D Reconstruction Studio (On-Demand to keep startup fast) */}
           <section className="space-y-3 pt-2 border-t border-slate-800/80">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-1.5">
               <h2 className="text-[11px] font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                 <Box className="w-3.5 h-3.5" />
                 Estudio 3D (WebGL2)
               </h2>
-              <button
-                type="button"
-                onClick={() => setSettings3D((s) => ({ ...s, autoSpin: !s.autoSpin }))}
-                className={`text-[11px] font-medium px-2 py-0.5 rounded border transition-colors ${
-                  settings3D.autoSpin
-                    ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
-                    : 'border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {settings3D.autoSpin ? 'Detener giro' : 'Girar 360°'}
-              </button>
+              {enabled3D && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSettings3D((s) => ({ ...s, autoSpin: !s.autoSpin }))}
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded border transition-colors ${
+                      settings3D.autoSpin
+                        ? 'bg-amber-500/20 border-amber-500/60 text-amber-300'
+                        : 'border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {settings3D.autoSpin ? 'Detener' : 'Girar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDisable3D}
+                    title="Apagar motor 3D para liberar memoria y GPU"
+                    className="p-1 rounded border border-slate-700 text-slate-400 hover:text-rose-400 hover:border-rose-500/50 transition-colors"
+                  >
+                    <Power className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
             </div>
+
+            {!enabled3D ? (
+              <div className="p-3 rounded-md bg-[#07090D] border border-slate-800/90 space-y-2.5">
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Desactivado al inicio para acelerar la apertura de estudios DICOM. Actívalo solo cuando necesites reconstrucción volumétrica o tijera 3D.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleEnable3D('quad')}
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition-colors"
+                  >
+                    <Box className="w-3.5 h-3.5" />
+                    Abrir 2×2 + 3D
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleEnable3D('threePlusOne')}
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-md border border-slate-700 bg-[#141923] hover:border-amber-500/60 text-xs font-medium text-slate-200 transition-colors"
+                  >
+                    3+1 grande
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
 
             {/* 3D Rendering Mode */}
             <div>
@@ -1602,7 +1921,36 @@ export function App() {
                 </div>
               )}
             </div>
+              </>
+            )}
           </section>
+
+          {/* Lightweight Organ / Vessel Isolation (3D Region Growing) */}
+          <SegmentationPanel
+            isSegmentToolActive={tool === 'segment'}
+            preset={segPreset}
+            toleranceHU={segToleranceHU}
+            maxRadiusMm={segMaxRadiusMm}
+            segments={segments}
+            showBaseVolume={showBaseVolume}
+            showOverlay2D={showSegOverlay2D}
+            isolatedSegId={isolatedSegId}
+            enabled3D={enabled3D}
+            lastNotice={segNotice}
+            onToggleSegmentTool={() => setTool((t) => (t === 'segment' ? 'explore' : 'segment'))}
+            onSelectPreset={handleSelectSegPreset}
+            onToleranceChange={setSegToleranceHU}
+            onMaxRadiusChange={setSegMaxRadiusMm}
+            onToggleBaseVolume={() => setShowBaseVolume((v) => !v)}
+            onToggleOverlay2D={() => setShowSegOverlay2D((v) => !v)}
+            onToggleSegVisible={handleToggleSegVisible}
+            onToggleSegIsolate={handleToggleSegIsolate}
+            onSegOpacityChange={handleSegOpacityChange}
+            onSegRename={handleSegRename}
+            onDeleteSeg={handleDeleteSeg}
+            onClearAllSegs={handleClearAllSegs}
+            onEnable3D={() => handleEnable3D('threePlusOne')}
+          />
 
           {/* Clinical Measurements & ROIs */}
           <section className="space-y-2 pt-2 border-t border-slate-800/80">

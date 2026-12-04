@@ -8,8 +8,32 @@ export type ToolMode =
   | 'angle'
   | 'roi'
   | 'probe'
+  | 'segment'
   | 'pan'
   | 'zoom';
+
+export type Tool3DMode = 'orbit' | 'eraseInside' | 'keepInside';
+
+export type SegmentPresetId =
+  | 'vascular'
+  | 'bone'
+  | 'organ'
+  | 'digestive'
+  | 'lung'
+  | 'custom';
+
+export interface SegmentItem {
+  id: number; // 1..16 (stored in lower 7 bits of mask Uint8Array)
+  name: string;
+  preset: SegmentPresetId;
+  color: string; // #RRGGBB
+  visible: boolean;
+  opacity: number; // 0.1..1
+  voxelCount: number;
+  volumeMl: number;
+  meanHU: number;
+  seedHU: number;
+}
 
 export type MprProjectionMode = 'thin' | 'mip' | 'minip' | 'avg';
 export type ColorMapId = 'gray' | 'hot' | 'viridis' | 'cardiac' | 'pet';
