@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { Eye, EyeOff, Focus, Layers, Pipette, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Focus, Layers, Trash2 } from 'lucide-react';
 import type { SegmentItem, SegmentPresetId } from '../types/dicom';
 import { MAX_SEGMENTS, SEGMENT_PRESETS } from '../utils/segmentationEngine';
 
@@ -14,7 +14,6 @@ interface SegmentationPanelProps {
   isolatedSegId: number | null;
   enabled3D: boolean;
   lastNotice: string | null;
-  onToggleSegmentTool: () => void;
   onSelectPreset: (preset: SegmentPresetId) => void;
   onToleranceChange: (hu: number) => void;
   onMaxRadiusChange: (mm: number) => void;
@@ -26,7 +25,6 @@ interface SegmentationPanelProps {
   onSegRename: (id: number, name: string) => void;
   onDeleteSeg: (id: number) => void;
   onClearAllSegs: () => void;
-  onEnable3D: () => void;
 }
 
 const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
@@ -40,7 +38,6 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
   isolatedSegId,
   enabled3D,
   lastNotice,
-  onToggleSegmentTool,
   onSelectPreset,
   onToleranceChange,
   onMaxRadiusChange,
@@ -51,8 +48,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
   onSegOpacityChange,
   onSegRename,
   onDeleteSeg,
-  onClearAllSegs,
-  onEnable3D
+  onClearAllSegs
 }) => {
   return (
     <section className="space-y-2.5 pt-2 border-t border-slate-800/80">
@@ -61,19 +57,13 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           <Layers className="w-3.5 h-3.5" />
           Aislar órganos ({segments.length}/{MAX_SEGMENTS})
         </h2>
-        <button
-          type="button"
-          onClick={onToggleSegmentTool}
-          title="Activar selección por clic en cualquier corte 2D"
-          className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border transition-colors ${
-            isSegmentToolActive
-              ? 'bg-emerald-500/20 border-emerald-500/70 text-emerald-300'
-              : 'border-slate-700 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300'
+        <span
+          className={`font-mono text-[10.5px] ${
+            isSegmentToolActive ? 'text-emerald-300' : 'text-slate-500'
           }`}
         >
-          <Pipette className="w-3 h-3" />
-          {isSegmentToolActive ? 'Activo' : 'Sembrar clic'}
-        </button>
+          {isSegmentToolActive ? 'Modo clic activo' : 'Tecla S'}
+        </span>
       </div>
 
       {/* Anatomical Preset Buttons */}
@@ -135,7 +125,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
         {isSegmentToolActive
           ? 'Haz clic sobre un vaso, hueso, riñón o asa en cualquier corte 2D para aislarlo.'
           : lastNotice ||
-            'Selecciona un tipo de tejido y pulsa «Sembrar clic» para separar estructuras conectadas.'}
+            'Selecciona un tejido y usa la herramienta Aislar (barra superior o tecla S) para sembrar en 2D.'}
       </p>
 
       {isSegmentToolActive && lastNotice && (
@@ -157,7 +147,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
                   : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >
-              {showBaseVolume ? 'Fondo 3D: Sí' : 'Solo aislados'}
+              {showBaseVolume ? 'Volumen base: Sí' : 'Solo aislados'}
             </button>
             <button
               type="button"
@@ -251,19 +241,11 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            {!enabled3D ? (
-              <button
-                type="button"
-                onClick={onEnable3D}
-                className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 underline"
-              >
-                Ver aislados en 3D
-              </button>
-            ) : (
-              <span className="text-[10.5px] text-slate-500">
-                Oculta el ojo para sustraer hueso/costillas
-              </span>
-            )}
+            <span className="text-[10.5px] text-slate-500">
+              {enabled3D
+                ? 'Oculta el ojo para sustraer hueso o costillas'
+                : 'Activa una vista 3D para ver las capas en volumen'}
+            </span>
             <button
               type="button"
               onClick={onClearAllSegs}

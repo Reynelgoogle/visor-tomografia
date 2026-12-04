@@ -56,6 +56,7 @@ interface Viewport2DProps {
   segments: SegmentItem[];
   showSegOverlay2D: boolean;
   isolatedSegId: number | null;
+  showOverlays?: boolean;
   onActivate: (plane: Plane2D) => void;
   onToggleExpand: (plane: Plane2D) => void;
   onMoveCursor: (nextPos: { x: number; y: number; z: number }) => void;
@@ -113,6 +114,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   segments,
   showSegOverlay2D,
   isolatedSegId,
+  showOverlays = true,
   onActivate,
   onToggleExpand,
   onMoveCursor,
@@ -1056,27 +1058,31 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         <canvas ref={imgCanvasRef} className="absolute inset-0 w-full h-full block" />
         <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none" />
 
-        <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-          {meta.oriT}
-        </span>
-        <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-          {meta.oriB}
-        </span>
-        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-          {meta.oriL}
-        </span>
-        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
-          {meta.oriR}
-        </span>
+        {showOverlays && (
+          <>
+            <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+              {meta.oriT}
+            </span>
+            <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+              {meta.oriB}
+            </span>
+            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+              {meta.oriL}
+            </span>
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+              {meta.oriR}
+            </span>
 
-        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] leading-tight text-white/70 drop-shadow">
-          <div>WW {Math.round(ww)} · WL {Math.round(wl)}</div>
-          <div>{dims.w}×{dims.h} · {dims.su.toFixed(2)}mm</div>
-        </div>
-        <div className="pointer-events-none absolute right-2 bottom-1.5 font-mono text-[10px] leading-tight text-right text-white/70 drop-shadow">
-          <div>Zoom {Math.round(transform.zoom * 100)}%</div>
-          {hasOblique && <div>Oblicuo {obliqueDeg.toFixed(0)}°</div>}
-        </div>
+            <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] leading-tight text-white/70 drop-shadow">
+              <div>WW {Math.round(ww)} · WL {Math.round(wl)}</div>
+              <div>{dims.w}×{dims.h} · {dims.su.toFixed(2)}mm</div>
+            </div>
+            <div className="pointer-events-none absolute right-2 bottom-1.5 font-mono text-[10px] leading-tight text-right text-white/70 drop-shadow">
+              <div>Zoom {Math.round(transform.zoom * 100)}%</div>
+              {hasOblique && <div>Oblicuo {obliqueDeg.toFixed(0)}°</div>}
+            </div>
+          </>
+        )}
       </div>
     </section>
   );
