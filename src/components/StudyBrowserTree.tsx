@@ -56,28 +56,28 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
         const disp = maskPatientName(patient.patientName, patient.patientId, anonymize);
 
         return (
-          <div key={patient.patientKey} className="rounded border border-slate-800/90 bg-[#0B0E14]">
+          <div key={patient.patientKey} className="rounded border border-[#DEDAD0]/90 bg-[#F7F4EE]">
             <button
               type="button"
               onClick={() => toggle(pKey)}
-              className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-slate-800/50 transition-colors"
+              className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-[#E4E0D5]/50 transition-colors"
             >
               {pOpen ? (
-                <ChevronDown className="w-3 h-3 text-slate-500 shrink-0" />
+                <ChevronDown className="w-3 h-3 text-[#8A8C92] shrink-0" />
               ) : (
-                <ChevronRight className="w-3 h-3 text-slate-500 shrink-0" />
+                <ChevronRight className="w-3 h-3 text-[#8A8C92] shrink-0" />
               )}
-              <User className="w-3 h-3 text-cyan-400 shrink-0" />
-              <span className="text-[11px] font-semibold text-slate-200 truncate flex-1">
+              <User className="w-3 h-3 text-[#2E4F80] shrink-0" />
+              <span className="text-[13px] font-semibold text-[#2A2D35] truncate flex-1">
                 {disp.name}
               </span>
-              <span className="font-mono text-[9.5px] text-slate-500 shrink-0">
+              <span className="font-mono text-[11.5px] text-[#8A8C92] shrink-0">
                 {disp.id}
               </span>
             </button>
 
             {pOpen && (
-              <div className="border-t border-slate-800/70 pl-2 pr-1 py-1 space-y-1">
+              <div className="border-t border-[#DEDAD0]/70 pl-2 pr-1 py-1 space-y-1">
                 {patient.studies.map((study) => {
                   const sKey = `s:${study.studyUid}`;
                   const sOpen = !collapsed[sKey];
@@ -91,26 +91,26 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
                       <button
                         type="button"
                         onClick={() => toggle(sKey)}
-                        className="w-full flex items-center gap-1 px-1.5 py-1 rounded text-left hover:bg-slate-800/40 transition-colors"
+                        className="w-full flex items-center gap-1 px-1.5 py-1 rounded text-left hover:bg-[#E4E0D5]/40 transition-colors"
                       >
                         {sOpen ? (
-                          <ChevronDown className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                          <ChevronDown className="w-2.5 h-2.5 text-[#8A8C92] shrink-0" />
                         ) : (
-                          <ChevronRight className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                          <ChevronRight className="w-2.5 h-2.5 text-[#8A8C92] shrink-0" />
                         )}
-                        <Folder className="w-3 h-3 text-amber-400/80 shrink-0" />
+                        <Folder className="w-3 h-3 text-[#9A6A1E]/80 shrink-0" />
                         <div className="min-w-0 flex-1">
-                          <div className="text-[10.5px] font-medium text-slate-300 truncate">
+                          <div className="text-[12.5px] font-medium text-[#3A3D45] truncate">
                             {study.studyDesc}
                           </div>
-                          <div className="flex items-center gap-1.5 font-mono text-[9.5px] text-slate-500">
+                          <div className="flex items-center gap-1.5 font-mono text-[11.5px] text-[#8A8C92]">
                             <span>{dateLabel}</span>
                             <span>·</span>
                             <span>{study.modalities.join('/')}</span>
                             {study.isMultiphase && (
                               <>
                                 <span>·</span>
-                                <span className="text-amber-400 font-semibold">Multifase</span>
+                                <span className="text-[#9A6A1E] font-semibold">Multifase</span>
                               </>
                             )}
                           </div>
@@ -127,8 +127,8 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
                                 key={s.seriesUid}
                                 className={`flex items-start gap-1 rounded border transition-colors ${
                                   isActive
-                                    ? 'bg-cyan-500/12 border-cyan-500/60'
-                                    : 'bg-slate-900/50 border-slate-800/80 hover:border-slate-700'
+                                    ? 'bg-[#24406F]/12 border-[#24406F]/60'
+                                    : 'bg-[#F0EDE5]/50 border-[#DEDAD0]/80 hover:border-[#D2CCBE]'
                                 }`}
                               >
                                 <button
@@ -136,26 +136,26 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
                                   onClick={() => onSelectSeries(s.seriesUid)}
                                   className="flex-1 min-w-0 text-left px-2 py-1.5"
                                 >
-                                  <div className="flex items-center gap-1 text-[10.5px] font-medium text-slate-100">
-                                    <Layers className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                                  <div className="flex items-center gap-1 text-[12.5px] font-medium text-[#191C24]">
+                                    <Layers className="w-2.5 h-2.5 text-[#8A8C92] shrink-0" />
                                     <span className="truncate">
                                       #{s.seriesNumber} {s.seriesDesc}
                                     </span>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-x-1.5 text-[9.5px] font-mono text-slate-400 mt-0.5">
+                                  <div className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] font-mono text-[#6A6E78] mt-0.5">
                                     <span>{s.modality}</span>
                                     <span>·</span>
                                     <span>{s.sliceCount} img</span>
                                     {s.phaseLabel && s.phaseLabel !== 'Estándar' && (
                                       <>
                                         <span>·</span>
-                                        <span className="text-cyan-300">{s.phaseLabel}</span>
+                                        <span className="text-[#3F5F8F]">{s.phaseLabel}</span>
                                       </>
                                     )}
                                     {s.irregularSpacing && (
                                       <span
                                         title="Espaciado Z irregular detectado"
-                                        className="inline-flex items-center gap-0.5 text-amber-400"
+                                        className="inline-flex items-center gap-0.5 text-[#9A6A1E]"
                                       >
                                         <AlertTriangle className="w-2.5 h-2.5" />
                                         ΔZ
@@ -163,7 +163,7 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
                                     )}
                                   </div>
                                   {(s.manufacturerModel || s.duplicateCount > 0) && (
-                                    <div className="text-[9px] text-slate-500 truncate">
+                                    <div className="text-[11px] text-[#8A8C92] truncate">
                                       {s.manufacturerModel || s.manufacturer}
                                       {s.duplicateCount > 0 ? ` · ${s.duplicateCount} dup. omit.` : ''}
                                     </div>
@@ -179,8 +179,8 @@ export const StudyBrowserTree: React.FC<StudyBrowserTreeProps> = ({
                                     title="Abrir en comparación lado a lado (Serie B)"
                                     className={`m-1 p-1 rounded border transition-colors shrink-0 ${
                                       isCompare
-                                        ? 'border-amber-400/70 text-amber-300 bg-amber-500/15'
-                                        : 'border-slate-800 text-slate-500 hover:text-amber-300 hover:border-slate-600'
+                                        ? 'border-[#9A6A1E]/70 text-[#8A5A12] bg-[#A9662A]/15'
+                                        : 'border-[#DEDAD0] text-[#8A8C92] hover:text-[#8A5A12] hover:border-[#C4BDAF]'
                                     }`}
                                   >
                                     <Columns2 className="w-3 h-3" />

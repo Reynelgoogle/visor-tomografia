@@ -1530,26 +1530,26 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   return (
     <section
       className={`flex flex-col bg-black rounded-lg overflow-hidden min-h-0 min-w-0 border transition-colors ${
-        isActive ? 'border-opacity-100' : 'border-slate-800'
+        isActive ? 'border-opacity-100' : 'border-[#DEDAD0]'
       }`}
       style={{ borderColor: isActive ? meta.color : undefined }}
       onClick={() => onActivate(plane)}
     >
-      <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0E1118] border-b border-slate-800/80 shrink-0">
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FBFAF6] border-b border-[#DEDAD0]/80 shrink-0">
         <span
-          className="text-[11px] font-bold tracking-wider uppercase whitespace-nowrap"
+          className="text-[13px] font-bold tracking-wider uppercase whitespace-nowrap"
           style={{ color: meta.color }}
         >
           {meta.title}
         </span>
-        <span className="font-mono text-[11px] text-slate-400 ml-auto truncate">
+        <span className="font-mono text-[13px] text-[#6A6E78] ml-auto truncate">
           {currentSliceIdx + 1}/{dims.maxSlice + 1} · {slicePosMm.toFixed(1)} mm{projTag}
         </span>
         <button
           type="button"
           onClick={handleFitScreen}
           title="Ajustar a pantalla (100%)"
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#191C24] transition-colors"
         >
           <ScanSearch className="w-3 h-3" />
         </button>
@@ -1562,7 +1562,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
               ? `Tamaño físico real 1:1 (${monitorDpi} DPI)`
               : 'Sin calibración PixelSpacing física'
           }
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100 disabled:opacity-35 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#191C24] disabled:opacity-35 transition-colors"
         >
           <Ruler className="w-3 h-3" />
         </button>
@@ -1573,10 +1573,10 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             onTransformChange(plane, { ...transform, flipH: !transform.flipH });
           }}
           title="Voltear horizontalmente"
-          className={`p-1 rounded border text-slate-400 hover:text-slate-100 transition-colors ${
+          className={`p-1 rounded border text-[#6A6E78] hover:text-[#191C24] transition-colors ${
             transform.flipH
-              ? 'border-cyan-500/60 text-cyan-400 bg-cyan-500/10'
-              : 'border-slate-800 bg-slate-900/60'
+              ? 'border-[#24406F]/60 text-[#2E4F80] bg-[#24406F]/10'
+              : 'border-[#DEDAD0] bg-[#F0EDE5]/60'
           }`}
         >
           <FlipHorizontal2 className="w-3 h-3" />
@@ -1588,7 +1588,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             onTransformChange(plane, { ...transform, rot90: (transform.rot90 + 1) % 4 });
           }}
           title="Rotar 90°"
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#191C24] transition-colors"
         >
           <RotateCw className="w-3 h-3" />
         </button>
@@ -1599,7 +1599,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             onToggleExpand(plane);
           }}
           title={isExpanded ? 'Volver a rejilla' : `Ampliar vista ${meta.title}`}
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/50 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#2E4F80] hover:border-[#24406F]/50 transition-colors"
         >
           {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
         </button>
@@ -1638,9 +1638,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             style={{ left: annotationDraft.screenX, top: annotationDraft.screenY }}
-            className="absolute z-20 w-48 rounded border border-slate-600 bg-[#0E121B]/95 p-2 shadow-xl"
+            className="absolute z-20 w-48 rounded border border-[#C4BDAF] bg-[#F6F3EC]/95 p-2 shadow-xl"
           >
-            <div className="text-[10px] font-semibold text-pink-300 mb-1">
+            <div className="text-[12px] font-semibold text-[#A33A6A] mb-1">
               Etiqueta ({annotationDraft.kind === 'arrow' ? 'Flecha' : annotationDraft.kind === 'marker' ? 'Marcador' : 'Texto'})
             </div>
             <input
@@ -1657,20 +1657,20 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
                 }
               }}
               placeholder="Ej. Litiasis 6 mm"
-              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100 focus:outline-none focus:border-pink-400"
+              className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[13px] text-[#191C24] focus:outline-none focus:border-[#B84A78]"
             />
             <div className="flex justify-end gap-1 mt-1.5">
               <button
                 type="button"
                 onClick={() => setAnnotationDraft(null)}
-                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-100"
+                className="px-2 py-0.5 text-[12px] text-[#6A6E78] hover:text-[#191C24]"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={commitAnnotationDraft}
-                className="px-2 py-0.5 rounded bg-pink-500/20 border border-pink-400/60 text-[10px] font-medium text-pink-200 hover:bg-pink-500/30"
+                className="px-2 py-0.5 rounded bg-[#A33A6A]/20 border border-[#B84A78]/60 text-[12px] font-medium text-[#A33A6A] hover:bg-[#A33A6A]/30"
               >
                 Guardar
               </button>
@@ -1680,20 +1680,20 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
         {showOverlays && (
           <>
-            <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+            <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[13px] font-semibold text-white/75 drop-shadow">
               {orientation.oriT}
             </span>
-            <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+            <span className="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 font-mono text-[13px] font-semibold text-white/75 drop-shadow">
               {orientation.oriB}
             </span>
-            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+            <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 font-mono text-[13px] font-semibold text-white/75 drop-shadow">
               {orientation.oriL}
             </span>
-            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] font-semibold text-white/75 drop-shadow">
+            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[13px] font-semibold text-white/75 drop-shadow">
               {orientation.oriR}
             </span>
 
-            <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] leading-tight text-white/70 drop-shadow">
+            <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[12px] leading-tight text-white/70 drop-shadow">
               <div>
                 WW {Math.round(ww)} · WL {Math.round(wl)}
                 {isMonochrome1 ? ' · M1' : ''}
@@ -1704,7 +1704,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
                 {volume.geometry?.irregularSpacing ? ' · ΔZ irreg.' : ''}
               </div>
             </div>
-            <div className="pointer-events-none absolute right-2 bottom-1.5 font-mono text-[10px] leading-tight text-right text-white/70 drop-shadow">
+            <div className="pointer-events-none absolute right-2 bottom-1.5 font-mono text-[12px] leading-tight text-right text-white/70 drop-shadow">
               <div>
                 Zoom {Math.round(transform.zoom * 100)}%
                 {interpolation === 'nearest' ? ' · NN' : ''}

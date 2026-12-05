@@ -252,27 +252,27 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
       aria-label="Módulo clínico de Urología"
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-[#0E1118] border border-slate-700/85 rounded-lg overflow-hidden shadow-2xl"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-[#FBFAF6] border border-[#D2CCBE]/85 rounded-lg overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-800 bg-[#0A0D13] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#DEDAD0] bg-[#F8F5EF] shrink-0">
           <div className="flex items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-slate-100">
+            <Stethoscope className="w-4 h-4 text-[#9A6A1E]" />
+            <h2 className="text-[15px] font-semibold text-[#191C24]">
               Módulo de Urología · Registro Estructurado
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800"
+            className="p-1.5 rounded-md text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tab bar */}
-        <div className="flex items-center gap-1 px-4 py-2 bg-[#0B0E15] border-b border-slate-800 overflow-x-auto shrink-0">
+        <div className="flex items-center gap-1 px-4 py-2 bg-[#F7F4EE] border-b border-[#DEDAD0] overflow-x-auto shrink-0">
           {(
             [
               { id: 'stones', label: `Litiasis (${data.stones.length})` },
@@ -285,10 +285,10 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded text-xs font-medium border whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded text-sm font-medium border whitespace-nowrap transition-colors ${
                 tab === t.id
-                  ? 'bg-amber-500/15 border-amber-400/60 text-amber-200'
-                  : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+                  ? 'bg-[#A9662A]/15 border-[#9A6A1E]/60 text-[#8A5A12]'
+                  : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/60'
               }`}
             >
               {t.label}
@@ -296,22 +296,22 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto thin-scroll p-5 space-y-4 text-xs">
+        <div className="flex-1 overflow-y-auto thin-scroll p-5 space-y-4 text-sm">
           {/* LITIASIS */}
           {tab === 'stones' && (
             <>
-              <div className="flex items-start gap-2 rounded border border-amber-600/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+              <div className="flex items-start gap-2 rounded border border-[#8A5A12]/40 bg-[#F6EBD9]/25 px-3 py-2 text-[13px] text-[#8A5A12]">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#9A6A1E]" />
                 <span>
                   El volumen manual usa fórmula elipsoide (<span className="font-mono">L×A×H×π/6</span>) y se muestra
                   separado del volumen segmentado por vóxeles. <strong>No se infiere composición química a partir de HU.</strong>
                 </span>
               </div>
 
-              <div className="rounded border border-slate-800 bg-[#0A0D14] p-3.5 space-y-3">
+              <div className="rounded border border-[#DEDAD0] bg-[#F8F5EF] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-200">Registrar cálculo</span>
-                  <div className="flex flex-wrap gap-1.5 text-[10.5px]">
+                  <span className="font-semibold text-[#2A2D35]">Registrar cálculo</span>
+                  <div className="flex flex-wrap gap-1.5 text-[12.5px]">
                     {latestLen && (
                       <button
                         type="button"
@@ -321,7 +321,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                           else if (!stZ) setStZ(latestLen.mm.toFixed(1));
                           else setStSsd(latestLen.mm.toFixed(1));
                         }}
-                        className="px-2 py-0.5 rounded border border-cyan-500/50 bg-cyan-500/10 text-cyan-200"
+                        className="px-2 py-0.5 rounded border border-[#24406F]/50 bg-[#24406F]/10 text-[#5E77A0]"
                       >
                         + Última regla ({latestLen.mm.toFixed(1)} mm)
                       </button>
@@ -333,7 +333,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                           setStMeanHU(latestRoi.mean.toFixed(0));
                           setStMaxHU(latestRoi.max.toFixed(0));
                         }}
-                        className="px-2 py-0.5 rounded border border-emerald-500/50 bg-emerald-500/10 text-emerald-200"
+                        className="px-2 py-0.5 rounded border border-[#0E8A63]/50 bg-[#0E8A63]/10 text-[#0F7A5A]"
                       >
                         + Último ROI ({latestRoi.mean.toFixed(0)}/{latestRoi.max.toFixed(0)} HU)
                       </button>
@@ -343,56 +343,56 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Lateralidad</span>
-                    <select value={stLat} onChange={(e) => setStLat(e.target.value as Laterality)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Lateralidad</span>
+                    <select value={stLat} onChange={(e) => setStLat(e.target.value as Laterality)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       {LATERALITIES.map((l) => <option key={l} value={l}>{l}</option>)}
                     </select>
                   </label>
                   <label className="space-y-0.5 sm:col-span-2">
-                    <span className="text-[10.5px] text-slate-400">Ubicación anatómica</span>
-                    <select value={stLoc} onChange={(e) => setStLoc(e.target.value as StoneLocation)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Ubicación anatómica</span>
+                    <select value={stLoc} onChange={(e) => setStLoc(e.target.value as StoneLocation)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       {STONE_LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
                     </select>
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Hidronefrosis</span>
-                    <select value={stHydro} onChange={(e) => setStHydro(e.target.value as HydronephrosisGrade)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Hidronefrosis</span>
+                    <select value={stHydro} onChange={(e) => setStHydro(e.target.value as HydronephrosisGrade)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       {HYDRO_GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
                     </select>
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje L (mm)</span>
-                    <input type="number" step="0.1" value={stX} onChange={(e) => setStX(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje L (mm)</span>
+                    <input type="number" step="0.1" value={stX} onChange={(e) => setStX(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje A (mm)</span>
-                    <input type="number" step="0.1" value={stY} onChange={(e) => setStY(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje A (mm)</span>
+                    <input type="number" step="0.1" value={stY} onChange={(e) => setStY(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje H (mm)</span>
-                    <input type="number" step="0.1" value={stZ} onChange={(e) => setStZ(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje H (mm)</span>
+                    <input type="number" step="0.1" value={stZ} onChange={(e) => setStZ(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">SSD piel-cálculo (mm)</span>
-                    <input type="number" step="0.5" value={stSsd} onChange={(e) => setStSsd(e.target.value)} placeholder="Opcional" className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">SSD piel-cálculo (mm)</span>
+                    <input type="number" step="0.5" value={stSsd} onChange={(e) => setStSsd(e.target.value)} placeholder="Opcional" className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">HU media</span>
-                    <input type="number" value={stMeanHU} onChange={(e) => setStMeanHU(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">HU media</span>
+                    <input type="number" value={stMeanHU} onChange={(e) => setStMeanHU(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">HU máxima</span>
-                    <input type="number" value={stMaxHU} onChange={(e) => setStMaxHU(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">HU máxima</span>
+                    <input type="number" value={stMaxHU} onChange={(e) => setStMaxHU(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Ø previo (mm)</span>
-                    <input type="number" step="0.1" value={stPrior} onChange={(e) => setStPrior(e.target.value)} placeholder="Seguimiento" className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Ø previo (mm)</span>
+                    <input type="number" step="0.1" value={stPrior} onChange={(e) => setStPrior(e.target.value)} placeholder="Seguimiento" className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Vincular segmento 3D</span>
-                    <select value={stSegId} onChange={(e) => setStSegId(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Vincular segmento 3D</span>
+                    <select value={stSegId} onChange={(e) => setStSegId(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="">Ninguno</option>
                       {segments.map((s) => (
                         <option key={s.id} value={String(s.id)}>
@@ -409,12 +409,12 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                     value={stNotes}
                     onChange={(e) => setStNotes(e.target.value)}
                     placeholder="Notas (morfología, cambios perirrenales, catéter doble J…)"
-                    className="flex-1 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                    className="flex-1 px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                   />
                   <button
                     type="button"
                     onClick={handleAddStone}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#A9662A] hover:bg-[#B8763A] text-[#F7F4EC] font-semibold shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" /> Añadir cálculo
                   </button>
@@ -424,31 +424,31 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
               {data.stones.length > 0 && (
                 <div className="space-y-2">
                   {data.stones.map((st, idx) => (
-                    <div key={st.id} className="rounded border border-slate-800 bg-[#121722] p-3 flex items-start justify-between gap-3">
+                    <div key={st.id} className="rounded border border-[#DEDAD0] bg-[#F4F1EA] p-3 flex items-start justify-between gap-3">
                       <div className="space-y-1 min-w-0">
-                        <div className="font-semibold text-slate-100">
+                        <div className="font-semibold text-[#191C24]">
                           #{idx + 1} · {st.laterality} — {st.location}{' '}
-                          <span className="font-mono text-amber-300 ml-1">Ø máx {st.maxDiameterMm.toFixed(1)} mm</span>
+                          <span className="font-mono text-[#8A5A12] ml-1">Ø máx {st.maxDiameterMm.toFixed(1)} mm</span>
                         </div>
-                        <div className="font-mono text-[10.5px] text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <div className="font-mono text-[12.5px] text-[#3A3D45] flex flex-wrap gap-x-3 gap-y-0.5">
                           <span>Ejes: {st.axisXmm.toFixed(1)}×{st.axisYmm.toFixed(1)}×{st.axisZmm.toFixed(1)} mm</span>
                           <span>HU: {st.meanHU.toFixed(0)} media / {st.maxHU.toFixed(0)} máx</span>
                           <span>Elipsoide manual: {st.manualEllipsoidMl.toFixed(2)} mL</span>
                           {st.segmentedVolumeMl !== undefined && (
-                            <span className="text-emerald-300">
+                            <span className="text-[#0F7A5A]">
                               Segmentado ({st.linkedSegmentName}): {st.segmentedVolumeMl.toFixed(2)} mL
                             </span>
                           )}
                           {st.ssdMm !== null && <span>SSD: {st.ssdMm.toFixed(1)} mm</span>}
                           <span>Hidro: {st.hydronephrosis}</span>
                           {typeof st.priorMaxMm === 'number' && (
-                            <span className="text-cyan-300">
+                            <span className="text-[#3F5F8F]">
                               Δ previo: {(st.maxDiameterMm - st.priorMaxMm) >= 0 ? '+' : ''}
                               {(st.maxDiameterMm - st.priorMaxMm).toFixed(1)} mm
                             </span>
                           )}
                         </div>
-                        {st.notes && <div className="text-[11px] text-slate-400">{st.notes}</div>}
+                        {st.notes && <div className="text-[13px] text-[#6A6E78]">{st.notes}</div>}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         {st.coordsVoxel && (
@@ -459,7 +459,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                               onClose();
                             }}
                             title="Ir al corte guardado"
-                            className="p-1.5 rounded border border-slate-700 text-cyan-300 hover:bg-slate-800"
+                            className="p-1.5 rounded border border-[#D2CCBE] text-[#3F5F8F] hover:bg-[#E4E0D5]"
                           >
                             <Crosshair className="w-3.5 h-3.5" />
                           </button>
@@ -469,7 +469,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                           onClick={() =>
                             onChange({ ...data, stones: data.stones.filter((x) => x.id !== st.id) })
                           }
-                          className="p-1.5 rounded border border-slate-800 text-slate-500 hover:text-rose-400"
+                          className="p-1.5 rounded border border-[#DEDAD0] text-[#8A8C92] hover:text-[#B44343]"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -484,64 +484,64 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
           {/* MASAS RENALES */}
           {tab === 'masses' && (
             <>
-              <div className="flex items-start gap-2 rounded border border-slate-700 bg-[#0A0D14] px-3 py-2 text-[11px] text-slate-300">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-cyan-400" />
+              <div className="flex items-start gap-2 rounded border border-[#D2CCBE] bg-[#F8F5EF] px-3 py-2 text-[13px] text-[#3A3D45]">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#2E4F80]" />
                 <span>
                   Registra descriptores anatómicos compatibles con nefrometría <strong>RENAL</strong> de forma
                   estructurada. <strong>No calcula puntuaciones numéricas automáticas no validadas.</strong>
                 </span>
               </div>
 
-              <div className="rounded border border-slate-800 bg-[#0A0D14] p-3.5 space-y-3">
+              <div className="rounded border border-[#DEDAD0] bg-[#F8F5EF] p-3.5 space-y-3">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Riñón</span>
-                    <select value={rmLat} onChange={(e) => setRmLat(e.target.value as Laterality)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Riñón</span>
+                    <select value={rmLat} onChange={(e) => setRmLat(e.target.value as Laterality)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="Derecho">Derecho</option>
                       <option value="Izquierdo">Izquierdo</option>
                       <option value="Bilateral">Bilateral</option>
                     </select>
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje L (mm)</span>
-                    <input type="number" step="0.1" value={rmX} onChange={(e) => setRmX(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje L (mm)</span>
+                    <input type="number" step="0.1" value={rmX} onChange={(e) => setRmX(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje A (mm)</span>
-                    <input type="number" step="0.1" value={rmY} onChange={(e) => setRmY(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje A (mm)</span>
+                    <input type="number" step="0.1" value={rmY} onChange={(e) => setRmY(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Eje H (mm)</span>
-                    <input type="number" step="0.1" value={rmZ} onChange={(e) => setRmZ(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Eje H (mm)</span>
+                    <input type="number" step="0.1" value={rmZ} onChange={(e) => setRmZ(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                   </label>
 
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Componente (E)</span>
-                    <select value={rmExo} onChange={(e) => setRmExo(e.target.value as RenalMassEntry['exophyticProp'])} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Componente (E)</span>
+                    <select value={rmExo} onChange={(e) => setRmExo(e.target.value as RenalMassEntry['exophyticProp'])} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="≥50% exofítica">≥50% exofítica</option>
                       <option value="<50% exofítica">&lt;50% exofítica</option>
                       <option value="Totalmente endofítica">Totalmente endofítica</option>
                     </select>
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Cercanía seno (N)</span>
-                    <select value={rmNear} onChange={(e) => setRmNear(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Cercanía seno (N)</span>
+                    <select value={rmNear} onChange={(e) => setRmNear(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value=">7 mm">&gt;7 mm</option>
                       <option value="4–7 mm">4–7 mm</option>
                       <option value="≤4 mm">≤4 mm</option>
                     </select>
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Plano (A/P)</span>
-                    <select value={rmAp} onChange={(e) => setRmAp(e.target.value as RenalMassEntry['anteriorPosterior'])} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Plano (A/P)</span>
+                    <select value={rmAp} onChange={(e) => setRmAp(e.target.value as RenalMassEntry['anteriorPosterior'])} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="Anterior">Anterior</option>
                       <option value="Posterior">Posterior</option>
                       <option value="No definible (x)">No definible (x)</option>
                     </select>
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Ubicación polar (L)</span>
-                    <select value={rmPolar} onChange={(e) => setRmPolar(e.target.value as RenalMassEntry['polarLocation'])} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Ubicación polar (L)</span>
+                    <select value={rmPolar} onChange={(e) => setRmPolar(e.target.value as RenalMassEntry['polarLocation'])} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="Polo superior">Polo superior</option>
                       <option value="Interpolar">Interpolar</option>
                       <option value="Polo inferior">Polo inferior</option>
@@ -551,16 +551,16 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   </label>
 
                   <label className="space-y-0.5 sm:col-span-2">
-                    <span className="text-[10.5px] text-slate-400">Relación con seno renal / vasos</span>
-                    <input type="text" value={rmSinus} onChange={(e) => setRmSinus(e.target.value)} placeholder="Ej. Contacta grasa sinusal sin trombo venoso" className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Relación con seno renal / vasos</span>
+                    <input type="text" value={rmSinus} onChange={(e) => setRmSinus(e.target.value)} placeholder="Ej. Contacta grasa sinusal sin trombo venoso" className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Sistema colector</span>
-                    <input type="text" value={rmColl} onChange={(e) => setRmColl(e.target.value)} placeholder="Libre / desplazado" className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100" />
+                    <span className="text-[12.5px] text-[#6A6E78]">Sistema colector</span>
+                    <input type="text" value={rmColl} onChange={(e) => setRmColl(e.target.value)} placeholder="Libre / desplazado" className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]" />
                   </label>
                   <label className="space-y-0.5">
-                    <span className="text-[10.5px] text-slate-400">Segmento 3D</span>
-                    <select value={rmSegId} onChange={(e) => setRmSegId(e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100">
+                    <span className="text-[12.5px] text-[#6A6E78]">Segmento 3D</span>
+                    <select value={rmSegId} onChange={(e) => setRmSegId(e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]">
                       <option value="">Ninguno</option>
                       {segments.map((s) => (
                         <option key={s.id} value={String(s.id)}>{s.name} ({s.volumeMl.toFixed(2)} mL)</option>
@@ -569,24 +569,24 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   </label>
                 </div>
                 <div className="flex gap-2">
-                  <input type="number" step="0.1" value={rmPrior} onChange={(e) => setRmPrior(e.target.value)} placeholder="Ø previo mm" className="w-28 px-2 py-1.5 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
-                  <input type="text" value={rmNotes} onChange={(e) => setRmNotes(e.target.value)} placeholder="Realce, calcificaciones, tabiques, notas…" className="flex-1 px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100" />
-                  <button type="button" onClick={handleAddMass} className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold shrink-0">
+                  <input type="number" step="0.1" value={rmPrior} onChange={(e) => setRmPrior(e.target.value)} placeholder="Ø previo mm" className="w-28 px-2 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
+                  <input type="text" value={rmNotes} onChange={(e) => setRmNotes(e.target.value)} placeholder="Realce, calcificaciones, tabiques, notas…" className="flex-1 px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]" />
+                  <button type="button" onClick={handleAddMass} className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#24406F] hover:bg-[#2E4F80] text-[#F7F4EC] font-semibold shrink-0">
                     <Plus className="w-3.5 h-3.5" /> Añadir masa
                   </button>
                 </div>
               </div>
 
               {data.masses.map((m, i) => (
-                <div key={m.id} className="rounded border border-slate-800 bg-[#121722] p-3 flex items-start justify-between gap-3">
+                <div key={m.id} className="rounded border border-[#DEDAD0] bg-[#F4F1EA] p-3 flex items-start justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="font-semibold text-slate-100">
+                    <div className="font-semibold text-[#191C24]">
                       #{i + 1} · Riñón {m.laterality} · {m.axisXmm.toFixed(1)}×{m.axisYmm.toFixed(1)}×{m.axisZmm.toFixed(1)} mm
                     </div>
-                    <div className="font-mono text-[10.5px] text-slate-300 flex flex-wrap gap-x-3">
+                    <div className="font-mono text-[12.5px] text-[#3A3D45] flex flex-wrap gap-x-3">
                       <span>Elipsoide: {m.ellipsoidVolMl.toFixed(2)} mL</span>
                       {m.segmentedVolMl !== undefined && (
-                        <span className="text-emerald-300">Segmentado: {m.segmentedVolMl.toFixed(2)} mL</span>
+                        <span className="text-[#0F7A5A]">Segmentado: {m.segmentedVolMl.toFixed(2)} mL</span>
                       )}
                       <span>{m.exophyticProp}</span>
                       <span>Seno: {m.nearnessSinusMm}</span>
@@ -594,7 +594,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                       <span>{m.polarLocation}</span>
                     </div>
                     {(m.sinusRelation || m.collectingSystemRelation || m.notes) && (
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[13px] text-[#6A6E78]">
                         {[m.sinusRelation, m.collectingSystemRelation, m.notes].filter(Boolean).join(' · ')}
                       </div>
                     )}
@@ -602,7 +602,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onChange({ ...data, masses: data.masses.filter((x) => x.id !== m.id) })}
-                    className="p-1.5 text-slate-500 hover:text-rose-400"
+                    className="p-1.5 text-[#8A8C92] hover:text-[#B44343]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -616,7 +616,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
             <div className="space-y-4">
               {sameStudySeries.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-slate-200">
+                  <div className="font-semibold text-[#2A2D35]">
                     Cambio rápido de fases en el estudio activo ({sameStudySeries.length})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
@@ -627,14 +627,14 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                         onClick={() => onSelectSeries(s.seriesUid)}
                         className={`text-left px-2.5 py-2 rounded border transition-colors ${
                           s.seriesUid === activeSeriesUid
-                            ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
-                            : 'bg-[#0A0D14] border-slate-800 text-slate-300 hover:border-slate-600'
+                            ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#5E77A0]'
+                            : 'bg-[#F8F5EF] border-[#DEDAD0] text-[#3A3D45] hover:border-[#C4BDAF]'
                         }`}
                       >
-                        <div className="text-[11px] font-medium truncate">
+                        <div className="text-[13px] font-medium truncate">
                           #{s.seriesNumber} {s.seriesDesc}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-400">
+                        <div className="font-mono text-[12px] text-[#6A6E78]">
                           {s.phaseLabel} · {s.sliceCount} img
                         </div>
                       </button>
@@ -643,12 +643,12 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                 </div>
               )}
 
-              <div className="rounded border border-slate-800 bg-[#0A0D14] p-3.5 space-y-3">
+              <div className="rounded border border-[#DEDAD0] bg-[#F8F5EF] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-200">
+                  <span className="font-semibold text-[#2A2D35]">
                     Seguimiento de trayecto ureteral (cursor actual: {pos.x}, {pos.y}, {pos.z})
                   </span>
-                  <span className="font-mono text-[10.5px] text-slate-400">
+                  <span className="font-mono text-[12.5px] text-[#6A6E78]">
                     Der: {lenRight.toFixed(1)} mm · Izq: {lenLeft.toFixed(1)} mm
                   </span>
                 </div>
@@ -656,7 +656,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   <select
                     value={ureterSide}
                     onChange={(e) => setUreterSide(e.target.value as 'Derecho' | 'Izquierdo')}
-                    className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                    className="px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                   >
                     <option value="Derecho">Uréter Derecho</option>
                     <option value="Izquierdo">Uréter Izquierdo</option>
@@ -666,36 +666,36 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                     value={ureterLabel}
                     onChange={(e) => setUreterLabel(e.target.value)}
                     placeholder="Etiqueta opcional (ej. UPU, cruce ilíaco, UUV)"
-                    className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                    className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                   />
                   <button
                     type="button"
                     onClick={addUreterPoint}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-cyan-500/20 border border-cyan-500/60 text-cyan-200 hover:bg-cyan-500/30 font-medium"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F]/20 border border-[#24406F]/60 text-[#5E77A0] hover:bg-[#24406F]/30 font-medium"
                   >
                     <MapPin className="w-3.5 h-3.5" /> Marcar punto
                   </button>
                 </div>
 
                 {data.ureterTrack.length > 0 && (
-                  <div className="divide-y divide-slate-800/80 max-h-44 overflow-y-auto thin-scroll">
+                  <div className="divide-y divide-[#DEDAD0]/80 max-h-44 overflow-y-auto thin-scroll">
                     {data.ureterTrack.map((pt) => (
-                      <div key={pt.id} className="flex items-center justify-between py-1.5 text-[11px]">
+                      <div key={pt.id} className="flex items-center justify-between py-1.5 text-[13px]">
                         <button
                           type="button"
                           onClick={() => {
                             onJumpToVoxel({ x: pt.x, y: pt.y, z: pt.z });
                             onClose();
                           }}
-                          className="flex items-center gap-2 text-left hover:text-cyan-300"
+                          className="flex items-center gap-2 text-left hover:text-[#3F5F8F]"
                         >
                           <span
                             className="w-2 h-2 rotate-45 inline-block"
                             style={{ backgroundColor: pt.side === 'Derecho' ? '#22D3EE' : '#F59E0B' }}
                           />
-                          <span className="font-medium text-slate-200">{pt.label}</span>
-                          <span className="text-slate-400">({pt.side})</span>
-                          <span className="font-mono text-[10px] text-slate-500">
+                          <span className="font-medium text-[#2A2D35]">{pt.label}</span>
+                          <span className="text-[#6A6E78]">({pt.side})</span>
+                          <span className="font-mono text-[12px] text-[#8A8C92]">
                             corte Z #{pt.z + 1} · ({pt.x},{pt.y},{pt.z})
                           </span>
                         </button>
@@ -707,7 +707,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                               ureterTrack: data.ureterTrack.filter((x) => x.id !== pt.id)
                             })
                           }
-                          className="text-slate-500 hover:text-rose-400"
+                          className="text-[#8A8C92] hover:text-[#B44343]"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -719,7 +719,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="space-y-1">
-                  <span className="text-slate-400">Hidronefrosis global</span>
+                  <span className="text-[#6A6E78]">Hidronefrosis global</span>
                   <select
                     value={data.pelvis.uroCtHydronephrosis}
                     onChange={(e) =>
@@ -731,13 +731,13 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                         }
                       })
                     }
-                    className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                    className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                   >
                     {HYDRO_GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
                   </select>
                 </label>
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-400">Notas pielocaliciales / fase excretora</span>
+                  <span className="text-[#6A6E78]">Notas pielocaliciales / fase excretora</span>
                   <textarea
                     rows={2}
                     value={data.pelvis.uroCtUreterNotes}
@@ -748,7 +748,7 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                       })
                     }
                     placeholder="Opacificación ureteral, defectos de repleción, duplicidad…"
-                    className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                    className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                   />
                 </label>
               </div>
@@ -758,8 +758,8 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
           {/* PROSTATA Y VEJIGA */}
           {tab === 'pelvis' && (
             <div className="space-y-4">
-              <div className="flex items-start gap-2 rounded border border-amber-600/40 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+              <div className="flex items-start gap-2 rounded border border-[#8A5A12]/40 bg-[#F6EBD9]/25 px-3 py-2 text-[13px] text-[#8A5A12]">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#9A6A1E]" />
                 <span>
                   Limitación de modalidad: La TC permite estimar volumen prostático aproximado por
                   elipsoide (<span className="font-mono">T×AP×CC×π/6</span>), pero <strong>no sustituye a la RM multiparamétrica</strong>{' '}
@@ -768,10 +768,10 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded border border-slate-800 bg-[#0A0D14] p-3.5 space-y-2.5">
+                <div className="rounded border border-[#DEDAD0] bg-[#F8F5EF] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-200">Volumen prostático</span>
-                    <span className="font-mono text-sm font-bold text-amber-300">
+                    <span className="font-semibold text-[#2A2D35]">Volumen prostático</span>
+                    <span className="font-mono text-[15px] font-bold text-[#8A5A12]">
                       {data.pelvis.prostateEllipsoidMl !== null
                         ? `${data.pelvis.prostateEllipsoidMl.toFixed(1)} mL`
                         : '— mL'}
@@ -779,24 +779,24 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">Transv. (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.prostateTransverseMm ?? ''} onChange={(e) => updatePelvisAxis('prostateTransverseMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">Transv. (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.prostateTransverseMm ?? ''} onChange={(e) => updatePelvisAxis('prostateTransverseMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">AP (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.prostateApMm ?? ''} onChange={(e) => updatePelvisAxis('prostateApMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">AP (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.prostateApMm ?? ''} onChange={(e) => updatePelvisAxis('prostateApMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">CC (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.prostateCcMm ?? ''} onChange={(e) => updatePelvisAxis('prostateCcMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">CC (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.prostateCcMm ?? ''} onChange={(e) => updatePelvisAxis('prostateCcMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                   </div>
                 </div>
 
-                <div className="rounded border border-slate-800 bg-[#0A0D14] p-3.5 space-y-2.5">
+                <div className="rounded border border-[#DEDAD0] bg-[#F8F5EF] p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-200">Volumen vesical</span>
-                    <span className="font-mono text-sm font-bold text-cyan-300">
+                    <span className="font-semibold text-[#2A2D35]">Volumen vesical</span>
+                    <span className="font-mono text-[15px] font-bold text-[#3F5F8F]">
                       {data.pelvis.bladderEllipsoidMl !== null
                         ? `${data.pelvis.bladderEllipsoidMl.toFixed(1)} mL`
                         : '— mL'}
@@ -804,23 +804,23 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">Transv. (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.bladderTransverseMm ?? ''} onChange={(e) => updatePelvisAxis('bladderTransverseMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">Transv. (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.bladderTransverseMm ?? ''} onChange={(e) => updatePelvisAxis('bladderTransverseMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">AP (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.bladderApMm ?? ''} onChange={(e) => updatePelvisAxis('bladderApMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">AP (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.bladderApMm ?? ''} onChange={(e) => updatePelvisAxis('bladderApMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                     <label className="space-y-0.5">
-                      <span className="text-[10.5px] text-slate-400">CC (mm)</span>
-                      <input type="number" step="0.5" value={data.pelvis.bladderCcMm ?? ''} onChange={(e) => updatePelvisAxis('bladderCcMm', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100" />
+                      <span className="text-[12.5px] text-[#6A6E78]">CC (mm)</span>
+                      <input type="number" step="0.5" value={data.pelvis.bladderCcMm ?? ''} onChange={(e) => updatePelvisAxis('bladderCcMm', e.target.value)} className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]" />
                     </label>
                   </div>
                 </div>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-slate-400">Hallazgos pélvicos / vesicales</span>
+                <span className="text-[#6A6E78]">Hallazgos pélvicos / vesicales</span>
                 <textarea
                   rows={3}
                   value={data.pelvis.pelvicLesionNotes}
@@ -831,21 +831,21 @@ export const UrologyModal: React.FC<UrologyModalProps> = ({
                     })
                   }
                   placeholder="Engrosamiento parietal vesical, divertículos, protrusión prostática intravesical, adenopatías…"
-                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
                 />
               </label>
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-between px-5 py-3 border-t border-slate-800 bg-[#0A0D13] shrink-0">
-          <span className="text-[11px] text-slate-500">
+        <div className="flex items-center justify-between px-5 py-3 border-t border-[#DEDAD0] bg-[#F8F5EF] shrink-0">
+          <span className="text-[13px] text-[#8A8C92]">
             Guardado automático por serie · Incluido al exportar informe PDF / JSON
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold"
+            className="px-4 py-1.5 rounded bg-[#A9662A] hover:bg-[#B8763A] text-[#F7F4EC] text-sm font-semibold"
           >
             Listo
           </button>

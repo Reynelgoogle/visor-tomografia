@@ -379,14 +379,14 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       aria-label="Generador de informes y exportación clínica"
     >
       <div
-        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-[#0E1118] border border-slate-700/85 rounded-lg overflow-hidden shadow-2xl"
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-[#FBFAF6] border border-[#D2CCBE]/85 rounded-lg overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-slate-800 bg-[#0A0D13] shrink-0">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#DEDAD0] bg-[#F8F5EF] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <FileText className="w-4 h-4 text-cyan-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-slate-100 truncate">
+            <FileText className="w-4 h-4 text-[#2E4F80] shrink-0" />
+            <h2 className="text-[15px] font-semibold text-[#191C24] truncate">
               Informe Clínico y Exportación · {meta.patient}
             </h2>
           </div>
@@ -394,10 +394,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             <button
               type="button"
               onClick={onToggleAnonymize}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[13px] font-medium border transition-colors ${
                 anonymize
-                  ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                  ? 'bg-[#0E8A63]/15 border-[#0E8A63]/60 text-[#0F7A5A]'
+                  : 'bg-[#F0EDE5] border-[#D2CCBE] text-[#3A3D45] hover:border-[#B6AE9E]'
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
@@ -406,7 +406,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800"
+              className="p-1.5 rounded-md text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -418,7 +418,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           {/* Left: Structured report editor */}
           <div className="lg:col-span-7 space-y-3">
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+              <div className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78] mb-1.5">
                 Plantilla personalizable
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -427,10 +427,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                     key={tpl.id}
                     type="button"
                     onClick={() => handleSelectTemplate(tpl.id)}
-                    className={`px-2 py-1.5 rounded text-[11px] font-medium border transition-colors truncate ${
+                    className={`px-2 py-1.5 rounded text-[13px] font-medium border transition-colors truncate ${
                       templateId === tpl.id
-                        ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
-                        : 'bg-[#131823] border-slate-800 text-slate-400 hover:text-slate-100'
+                        ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#5E77A0]'
+                        : 'bg-[#F4F1EA] border-[#DEDAD0] text-[#6A6E78] hover:text-[#191C24]'
                     }`}
                   >
                     {tpl.label}
@@ -440,48 +440,48 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
             </div>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Título del informe</span>
+              <span className="text-[13px] text-[#6A6E78]">Título del informe</span>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#DEDAD0] text-sm text-[#191C24] focus:outline-none focus:border-[#24406F]"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Técnica</span>
+              <span className="text-[13px] text-[#6A6E78]">Técnica</span>
               <textarea
                 rows={2}
                 value={technique}
                 onChange={(e) => setTechnique(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#DEDAD0] text-sm text-[#191C24] focus:outline-none focus:border-[#24406F]"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Observaciones / Hallazgos</span>
+              <span className="text-[13px] text-[#6A6E78]">Observaciones / Hallazgos</span>
               <textarea
                 rows={4}
                 value={observations}
                 onChange={(e) => setObservations(e.target.value)}
                 placeholder="Describe los hallazgos relevantes…"
-                className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#DEDAD0] text-sm text-[#191C24] focus:outline-none focus:border-[#24406F]"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">Conclusiones / Impresión</span>
+              <span className="text-[13px] text-[#6A6E78]">Conclusiones / Impresión</span>
               <textarea
                 rows={3}
                 value={conclusions}
                 onChange={(e) => setConclusions(e.target.value)}
                 placeholder="Impresión resumida y recomendaciones…"
-                className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full px-2.5 py-1.5 rounded bg-[#F3F0E8] border border-[#DEDAD0] text-sm text-[#191C24] focus:outline-none focus:border-[#24406F]"
               />
             </label>
 
-            <div className="rounded border border-slate-800/80 bg-[#0A0D14] p-2.5 font-mono text-[10px] text-slate-400 space-y-0.5">
+            <div className="rounded border border-[#DEDAD0]/80 bg-[#F8F5EF] p-2.5 font-mono text-[12px] text-[#6A6E78] space-y-0.5">
               <div>
                 Conteo incluido: {lengths.length} long. · {angles.length} áng. · {rois.length} ROI ·{' '}
                 {probes.length} sondas · {textAnnotations.length} notas · {segments.length} seg. 3D
@@ -490,7 +490,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 Urología: {urology.stones.length} litiasis · {urology.masses.length} masas ·{' '}
                 {urology.ureterTrack.length} pts uréter · Comparación: {comparisonDeltas.length} filas
               </div>
-              <div className="truncate text-slate-500">
+              <div className="truncate text-[#8A8C92]">
                 StudyUID: {meta.studyInstanceUid || 'No disponible'}
               </div>
             </div>
@@ -499,7 +499,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           {/* Right: Snapshots & export targets */}
           <div className="lg:col-span-5 space-y-3 flex flex-col">
             <div className="space-y-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
                 Capturas adjuntas al PDF ({snapshots.length})
               </div>
               <div className="flex gap-1.5">
@@ -508,7 +508,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                   value={snapCaption}
                   onChange={(e) => setSnapCaption(e.target.value)}
                   placeholder={`Pie de foto (${activeView})`}
-                  className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-100"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-[#F3F0E8] border border-[#DEDAD0] text-[13px] text-[#191C24]"
                 />
                 <button
                   type="button"
@@ -518,14 +518,14 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                     );
                     setSnapCaption('');
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-cyan-200 shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#E4E0D5] hover:bg-[#D8D2C6] border border-[#D2CCBE] text-[13px] font-medium text-[#5E77A0] shrink-0"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   Capturar
                 </button>
               </div>
               {snapshots.length === 0 ? (
-                <p className="text-[11px] text-slate-500 border border-dashed border-slate-800 rounded p-3">
+                <p className="text-[13px] text-[#8A8C92] border border-dashed border-[#DEDAD0] rounded p-3">
                   Sin capturas manuales. Al exportar PDF se adjuntará automáticamente la vista activa.
                 </p>
               ) : (
@@ -533,17 +533,17 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                   {snapshots.map((s) => (
                     <div
                       key={s.id}
-                      className="relative rounded overflow-hidden border border-slate-800 bg-black"
+                      className="relative rounded overflow-hidden border border-[#DEDAD0] bg-black"
                     >
                       <img src={s.dataUrl} alt={s.caption} className="w-full h-24 object-contain" />
-                      <div className="px-1.5 py-1 bg-[#0A0D13] text-[9.5px] text-slate-300 truncate">
+                      <div className="px-1.5 py-1 bg-[#F8F5EF] text-[11.5px] text-[#3A3D45] truncate">
                         {s.view}: {s.caption}
                       </div>
                       <button
                         type="button"
                         onClick={() => onRemoveSnapshot(s.id)}
                         title="Quitar captura"
-                        className="absolute top-1 right-1 p-1 rounded bg-black/75 text-slate-300 hover:text-rose-400"
+                        className="absolute top-1 right-1 p-1 rounded bg-black/75 text-[#3A3D45] hover:text-[#B44343]"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -553,14 +553,14 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               )}
             </div>
 
-            <div className="space-y-2 pt-2 border-t border-slate-800">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="space-y-2 pt-2 border-t border-[#DEDAD0]">
+              <div className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
                 Formatos de salida
               </div>
               <button
                 type="button"
                 onClick={handleExportPdf}
-                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-xs font-semibold text-slate-950 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-md bg-[#24406F] hover:bg-[#2E4F80] text-sm font-semibold text-[#F7F4EC] transition-colors"
               >
                 <FileText className="w-4 h-4" />
                 Exportar Informe PDF (trazable)
@@ -570,35 +570,35 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDownloadImage('png')}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-medium text-slate-200"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-[#D2CCBE] bg-[#F0EDE5] hover:bg-[#E4E0D5] text-[13px] font-medium text-[#2A2D35]"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
+                  <ImageIcon className="w-3.5 h-3.5 text-[#2E4F80]" />
                   PNG vista activa
                 </button>
                 <button
                   type="button"
                   onClick={() => handleDownloadImage('jpeg')}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-medium text-slate-200"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-[#D2CCBE] bg-[#F0EDE5] hover:bg-[#E4E0D5] text-[13px] font-medium text-[#2A2D35]"
                 >
-                  <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+                  <ImageIcon className="w-3.5 h-3.5 text-[#9A6A1E]" />
                   JPEG vista activa
                 </button>
                 <button
                   type="button"
                   onClick={handleExportDicomSC}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-medium text-slate-200"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border border-[#D2CCBE] bg-[#F0EDE5] hover:bg-[#E4E0D5] text-[13px] font-medium text-[#2A2D35]"
                   title="Genera archivo DICOM Part 10 Secondary Capture RGB real"
                 >
-                  <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <FileCode2 className="w-3.5 h-3.5 text-[#0E8A63]" />
                   DICOM SC (.dcm)
                 </button>
                 <button
                   type="button"
                   onClick={handleExportVideo}
-                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border text-[11px] font-medium ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded border text-[13px] font-medium ${
                     recordingPct !== null
-                      ? 'border-rose-500/70 bg-rose-500/20 text-rose-200'
-                      : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                      ? 'border-[#C0504D]/70 bg-[#B44343]/20 text-[#A33A3A]'
+                      : 'border-[#D2CCBE] bg-[#F0EDE5] hover:bg-[#E4E0D5] text-[#2A2D35]'
                   }`}
                 >
                   <Film className="w-3.5 h-3.5" />
@@ -610,7 +610,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 <button
                   type="button"
                   onClick={handleDownloadJson}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-800 bg-[#131823] hover:bg-slate-800 text-[11px] text-slate-300"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded border border-[#DEDAD0] bg-[#F4F1EA] hover:bg-[#E4E0D5] text-[13px] text-[#3A3D45]"
                 >
                   <Download className="w-3.5 h-3.5" />
                   JSON completo
@@ -618,10 +618,10 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-800 bg-[#131823] hover:bg-slate-800 text-[11px] text-slate-300"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded border border-[#DEDAD0] bg-[#F4F1EA] hover:bg-[#E4E0D5] text-[13px] text-[#3A3D45]"
                 >
                   {copied ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <Check className="w-3.5 h-3.5 text-[#0E8A63]" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
@@ -630,7 +630,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </div>
 
               {statusMsg && (
-                <div className="text-[11px] font-mono text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded px-2.5 py-1.5">
+                <div className="text-[13px] font-mono text-[#3F5F8F] bg-[#E7EAF2]/30 border border-[#24406F]/30 rounded px-2.5 py-1.5">
                   {statusMsg}
                 </div>
               )}

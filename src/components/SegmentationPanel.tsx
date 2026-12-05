@@ -93,13 +93,13 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
   };
 
   return (
-    <section className="space-y-2.5 pt-2 border-t border-slate-800/80">
+    <section className="space-y-2.5 pt-2 border-t border-[#DEDAD0]/80">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+        <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#0E8A63] flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5" />
           Segmentación ({segments.length}/{MAX_SEGMENTS})
         </h2>
-        <span className="font-mono text-[10px] text-slate-500">
+        <span className="font-mono text-[12px] text-[#8A8C92]">
           {activeTool === 'segment'
             ? 'Semilla 3D'
             : activeTool === 'brush'
@@ -111,7 +111,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
       </div>
 
       {/* Mode Switcher: Region Growing / Threshold / Manual Brush */}
-      <div className="grid grid-cols-3 gap-1 text-[10.5px]">
+      <div className="grid grid-cols-3 gap-1 text-[12.5px]">
         <button
           type="button"
           onClick={() => {
@@ -120,8 +120,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           }}
           className={`inline-flex items-center justify-center gap-1 py-1 rounded border font-medium transition-colors ${
             modeTab === 'seed'
-              ? 'bg-emerald-500/18 border-emerald-500/60 text-emerald-200'
-              : 'bg-[#111621] border-slate-800 text-slate-400 hover:text-slate-200'
+              ? 'bg-[#0E8A63]/18 border-[#0E8A63]/60 text-[#0F7A5A]'
+              : 'bg-[#F5F2EB] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
           }`}
         >
           <MousePointerClick className="w-3 h-3" />
@@ -132,8 +132,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           onClick={() => setModeTab('threshold')}
           className={`inline-flex items-center justify-center gap-1 py-1 rounded border font-medium transition-colors ${
             modeTab === 'threshold'
-              ? 'bg-emerald-500/18 border-emerald-500/60 text-emerald-200'
-              : 'bg-[#111621] border-slate-800 text-slate-400 hover:text-slate-200'
+              ? 'bg-[#0E8A63]/18 border-[#0E8A63]/60 text-[#0F7A5A]'
+              : 'bg-[#F5F2EB] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
           }`}
         >
           <Sliders className="w-3 h-3" />
@@ -148,8 +148,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           }}
           className={`inline-flex items-center justify-center gap-1 py-1 rounded border font-medium transition-colors ${
             modeTab === 'brush'
-              ? 'bg-emerald-500/18 border-emerald-500/60 text-emerald-200'
-              : 'bg-[#111621] border-slate-800 text-slate-400 hover:text-slate-200'
+              ? 'bg-[#0E8A63]/18 border-[#0E8A63]/60 text-[#0F7A5A]'
+              : 'bg-[#F5F2EB] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
           }`}
         >
           <Brush className="w-3 h-3" />
@@ -164,10 +164,10 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
             key={p.id}
             type="button"
             onClick={() => handlePresetClick(p.id)}
-            className={`px-1 py-1 rounded text-[10px] font-medium border truncate transition-colors ${
+            className={`px-1 py-1 rounded text-[12px] font-medium border truncate transition-colors ${
               preset === p.id
-                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
-                : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                ? 'bg-[#0E8A63]/15 border-[#0E8A63]/60 text-[#0F7A5A]'
+                : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
             }`}
             title={`${p.defaultName} · ${p.minHU}..${p.maxHU} HU`}
           >
@@ -179,9 +179,9 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
       {modeTab === 'seed' && (
         <div className="space-y-1.5">
           <div>
-            <div className="flex justify-between text-[11px] mb-0.5">
-              <span className="text-slate-300">Tolerancia HU</span>
-              <span className="font-mono text-emerald-400">±{toleranceHU} HU</span>
+            <div className="flex justify-between text-[13px] mb-0.5">
+              <span className="text-[#3A3D45]">Tolerancia HU</span>
+              <span className="font-mono text-[#0E8A63]">±{toleranceHU} HU</span>
             </div>
             <input
               type="range"
@@ -194,9 +194,9 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
             />
           </div>
           <div>
-            <div className="flex justify-between text-[11px] mb-0.5">
-              <span className="text-slate-300">Radio máx. (evita fugas)</span>
-              <span className="font-mono text-emerald-400">
+            <div className="flex justify-between text-[13px] mb-0.5">
+              <span className="text-[#3A3D45]">Radio máx. (evita fugas)</span>
+              <span className="font-mono text-[#0E8A63]">
                 {maxRadiusMm >= 245 ? 'Sin límite' : `${maxRadiusMm} mm`}
               </span>
             </div>
@@ -210,31 +210,31 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               className="w-full clinical-range"
             />
           </div>
-          <p className="text-[10.5px] text-slate-400 leading-snug">
+          <p className="text-[12.5px] text-[#6A6E78] leading-snug">
             Haz clic en cualquier corte 2D para aislar el componente conectado (Region Growing 3D).
           </p>
         </div>
       )}
 
       {modeTab === 'threshold' && (
-        <div className="space-y-2 rounded border border-slate-800/80 bg-[#0D1119] p-2">
-          <div className="grid grid-cols-2 gap-2 text-[10.5px]">
+        <div className="space-y-2 rounded border border-[#DEDAD0]/80 bg-[#F6F3EC] p-2">
+          <div className="grid grid-cols-2 gap-2 text-[12.5px]">
             <label className="space-y-0.5">
-              <span className="text-slate-400">HU mínimo</span>
+              <span className="text-[#6A6E78]">HU mínimo</span>
               <input
                 type="number"
                 value={thrMin}
                 onChange={(e) => setThrMin(Number(e.target.value))}
-                className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100 text-[11px]"
+                className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24] text-[13px]"
               />
             </label>
             <label className="space-y-0.5">
-              <span className="text-slate-400">HU máximo</span>
+              <span className="text-[#6A6E78]">HU máximo</span>
               <input
                 type="number"
                 value={thrMax}
                 onChange={(e) => setThrMax(Number(e.target.value))}
-                className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100 text-[11px]"
+                className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24] text-[13px]"
               />
             </label>
           </div>
@@ -244,7 +244,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
             onClick={() =>
               onRunThresholdSeg(thrMin, thrMax, `${currentPresetMeta.label} (${thrMin}..${thrMax})`)
             }
-            className="w-full py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/60 text-[11px] font-semibold text-emerald-200 disabled:opacity-40 transition-colors"
+            className="w-full py-1.5 rounded bg-[#0E8A63]/20 hover:bg-[#0E8A63]/30 border border-[#0E8A63]/60 text-[13px] font-semibold text-[#0F7A5A] disabled:opacity-40 transition-colors"
           >
             Aplicar umbral (respeta Clip Box)
           </button>
@@ -252,15 +252,15 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
       )}
 
       {modeTab === 'brush' && (
-        <div className="space-y-2 rounded border border-slate-800/80 bg-[#0D1119] p-2">
-          <div className="grid grid-cols-3 gap-1 text-[10.5px]">
+        <div className="space-y-2 rounded border border-[#DEDAD0]/80 bg-[#F6F3EC] p-2">
+          <div className="grid grid-cols-3 gap-1 text-[12.5px]">
             <button
               type="button"
               onClick={() => onSelectTool('brush')}
               className={`inline-flex items-center justify-center gap-1 py-1 rounded border ${
                 activeTool === 'brush'
-                  ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
-                  : 'bg-slate-900 border-slate-700 text-slate-300'
+                  ? 'bg-[#A9662A]/20 border-[#9A6A1E]/70 text-[#8A5A12]'
+                  : 'bg-[#F0EDE5] border-[#D2CCBE] text-[#3A3D45]'
               }`}
             >
               <Brush className="w-3 h-3" /> Pintar
@@ -270,8 +270,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               onClick={() => onSelectTool('eraser')}
               className={`inline-flex items-center justify-center gap-1 py-1 rounded border ${
                 activeTool === 'eraser'
-                  ? 'bg-rose-500/20 border-rose-400/70 text-rose-200'
-                  : 'bg-slate-900 border-slate-700 text-slate-300'
+                  ? 'bg-[#B44343]/20 border-[#B44343]/70 text-[#A33A3A]'
+                  : 'bg-[#F0EDE5] border-[#D2CCBE] text-[#3A3D45]'
               }`}
             >
               <Eraser className="w-3 h-3" /> Borrar
@@ -280,15 +280,15 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               type="button"
               onClick={onCreateEmptySegment}
               disabled={segments.length >= MAX_SEGMENTS}
-              className="inline-flex items-center justify-center gap-1 py-1 rounded border border-slate-700 bg-slate-900 text-emerald-300 hover:border-emerald-500/60 disabled:opacity-40"
+              className="inline-flex items-center justify-center gap-1 py-1 rounded border border-[#D2CCBE] bg-[#F0EDE5] text-[#0F7A5A] hover:border-[#0E8A63]/60 disabled:opacity-40"
             >
               <Plus className="w-3 h-3" /> Nueva
             </button>
           </div>
           <div>
-            <div className="flex justify-between text-[10.5px] mb-0.5">
-              <span className="text-slate-400">Radio pincel</span>
-              <span className="font-mono text-amber-300">{brushRadiusMm} mm</span>
+            <div className="flex justify-between text-[12.5px] mb-0.5">
+              <span className="text-[#6A6E78]">Radio pincel</span>
+              <span className="font-mono text-[#8A5A12]">{brushRadiusMm} mm</span>
             </div>
             <input
               type="range"
@@ -301,9 +301,9 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
             />
           </div>
           {segments.length > 0 && (
-            <div className="text-[10px] text-slate-400">
+            <div className="text-[12px] text-[#6A6E78]">
               Capa destino:{' '}
-              <span className="text-slate-100 font-medium">
+              <span className="text-[#191C24] font-medium">
                 {segments.find((s) => s.id === activeBrushSegId)?.name ?? segments[0]?.name}
               </span>{' '}
               (clic en el color para cambiar).
@@ -313,13 +313,13 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
       )}
 
       {lastNotice && (
-        <p className="text-[10.5px] font-mono text-emerald-300/90 leading-snug">{lastNotice}</p>
+        <p className="text-[12.5px] font-mono text-[#0F7A5A]/90 leading-snug">{lastNotice}</p>
       )}
 
       {/* Visibility Mode Controls & Segment List */}
       {segments.length > 0 && (
         <>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="grid grid-cols-2 gap-1.5 text-[13px]">
             <button
               type="button"
               onClick={onToggleBaseVolume}
@@ -327,8 +327,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               title="Oculta el resto de la tomografía en 3D para dejar solo tus estructuras"
               className={`px-2 py-1 rounded border font-medium transition-colors disabled:opacity-50 ${
                 showBaseVolume && isolatedSegId === null
-                  ? 'bg-slate-800 border-slate-600 text-slate-100'
-                  : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#E4E0D5] border-[#C4BDAF] text-[#191C24]'
+                  : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
               }`}
             >
               {showBaseVolume ? 'Volumen base: Sí' : 'Solo aislados'}
@@ -339,8 +339,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               title="Mostrar u ocultar contornos de color en cortes 2D"
               className={`px-2 py-1 rounded border font-medium transition-colors ${
                 showOverlay2D
-                  ? 'bg-slate-800 border-slate-600 text-slate-100'
-                  : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#E4E0D5] border-[#C4BDAF] text-[#191C24]'
+                  : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
               }`}
             >
               Capa 2D: {showOverlay2D ? 'Sí' : 'No'}
@@ -354,12 +354,12 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
               return (
                 <div
                   key={seg.id}
-                  className={`px-2 py-1.5 rounded bg-[#141923] border text-xs space-y-1 transition-colors ${
+                  className={`px-2 py-1.5 rounded bg-[#F6F3EC] border text-sm space-y-1 transition-colors ${
                     isIsolated
-                      ? 'border-emerald-500/70'
+                      ? 'border-[#0E8A63]/70'
                       : isBrushTarget && (activeTool === 'brush' || activeTool === 'eraser')
-                        ? 'border-amber-400/70'
-                        : 'border-slate-800'
+                        ? 'border-[#9A6A1E]/70'
+                        : 'border-[#DEDAD0]'
                   }`}
                 >
                   <div className="flex items-center gap-1">
@@ -377,14 +377,14 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
                       value={seg.name}
                       onChange={(e) => onSegRename(seg.id, e.target.value)}
                       aria-label={`Nombre de estructura ${seg.id}`}
-                      className="flex-1 min-w-0 bg-transparent text-slate-200 text-[11.5px] font-medium focus:outline-none focus:bg-slate-900/80 rounded px-1 truncate"
+                      className="flex-1 min-w-0 bg-transparent text-[#2A2D35] text-[13.5px] font-medium focus:outline-none focus:bg-[#F0EDE5]/80 rounded px-1 truncate"
                     />
                     <button
                       type="button"
                       onClick={() => onExportSegSTL(seg.id)}
                       disabled={seg.voxelCount === 0}
                       title="Exportar malla 3D binaria STL en mm (uso no diagnóstico)"
-                      className="p-0.5 rounded text-slate-400 hover:text-cyan-300 disabled:opacity-30 transition-colors"
+                      className="p-0.5 rounded text-[#6A6E78] hover:text-[#3F5F8F] disabled:opacity-30 transition-colors"
                     >
                       <Download className="w-3 h-3" />
                     </button>
@@ -394,8 +394,8 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
                       title={isIsolated ? 'Salir de modo solo' : 'Aislar solo esta estructura'}
                       className={`p-0.5 rounded transition-colors ${
                         isIsolated
-                          ? 'text-emerald-300 bg-emerald-500/15'
-                          : 'text-slate-500 hover:text-emerald-300'
+                          ? 'text-[#0F7A5A] bg-[#0E8A63]/15'
+                          : 'text-[#8A8C92] hover:text-[#0F7A5A]'
                       }`}
                     >
                       <Focus className="w-3 h-3" />
@@ -409,7 +409,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
                           : 'Mostrar de nuevo en 3D y 2D'
                       }
                       className={`p-0.5 rounded transition-colors ${
-                        seg.visible ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-300'
+                        seg.visible ? 'text-[#3A3D45] hover:text-white' : 'text-[#A19F97] hover:text-[#3A3D45]'
                       }`}
                     >
                       {seg.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
@@ -418,17 +418,17 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
                       type="button"
                       onClick={() => onDeleteSeg(seg.id)}
                       title="Eliminar estructura"
-                      className="p-0.5 text-slate-500 hover:text-rose-400 transition-colors"
+                      className="p-0.5 text-[#8A8C92] hover:text-[#B44343] transition-colors"
                     >
                       ×
                     </button>
                   </div>
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                  <div className="flex items-center gap-1.5 text-[12px] font-mono text-[#6A6E78]">
                     <span>{seg.volumeMl < 10 ? seg.volumeMl.toFixed(2) : seg.volumeMl.toFixed(1)} mL</span>
                     <span>·</span>
                     <span>{Math.round(seg.meanHU)} HU</span>
                     {typeof seg.maxHU === 'number' && seg.voxelCount > 0 && (
-                      <span className="text-slate-500">↑{Math.round(seg.maxHU)}</span>
+                      <span className="text-[#8A8C92]">↑{Math.round(seg.maxHU)}</span>
                     )}
                     <input
                       type="range"
@@ -446,7 +446,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[10px] text-slate-500">
+            <span className="text-[12px] text-[#8A8C92]">
               {enabled3D
                 ? 'Volumen voxel segmentado · STL en mm'
                 : 'Activa 3D para visualizar volumen'}
@@ -454,7 +454,7 @@ const SegmentationPanelInner: React.FC<SegmentationPanelProps> = ({
             <button
               type="button"
               onClick={onClearAllSegs}
-              className="text-[11px] text-rose-400 hover:text-rose-300 inline-flex items-center gap-1 shrink-0"
+              className="text-[13px] text-[#B44343] hover:text-[#A33A3A] inline-flex items-center gap-1 shrink-0"
             >
               <Trash2 className="w-3 h-3" />
               Limpiar

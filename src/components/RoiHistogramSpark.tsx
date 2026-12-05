@@ -16,10 +16,10 @@ export const RoiHistogramSpark: React.FC<RoiHistogramSparkProps> = ({ histogram,
   const meanX = Math.max(0, Math.min(w, ((mean - min) / span) * w));
 
   return (
-    <div className="mt-1.5 pt-1 border-t border-slate-800/80">
+    <div className="mt-1.5 pt-1 border-t border-[#DEDAD0]/80">
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="w-full h-8 block bg-[#07090E] rounded border border-slate-800/70"
+        className="w-full h-8 block bg-[#F1F0EA] rounded border border-[#DEDAD0]/70"
         aria-label="Histograma HU del ROI"
       >
         {bins.map((count, i) => {
@@ -46,9 +46,9 @@ export const RoiHistogramSpark: React.FC<RoiHistogramSparkProps> = ({ histogram,
           strokeDasharray="2 1.5"
         />
       </svg>
-      <div className="flex justify-between font-mono text-[9px] text-slate-500 mt-0.5">
+      <div className="flex justify-between font-mono text-[11px] text-[#8A8C92] mt-0.5">
         <span>{Math.round(min)} HU</span>
-        <span className="text-amber-400/90">μ {mean.toFixed(0)}</span>
+        <span className="text-[#9A6A1E]/90">μ {mean.toFixed(0)}</span>
         <span>{Math.round(max)} HU</span>
       </div>
     </div>

@@ -144,13 +144,13 @@ const SingleComparePane: React.FC<{
   }, [volume, plane, safeSlice, ww, wl, invert, colormap, dims.axis, dims.h, dims.su, dims.sv, dims.w]);
 
   return (
-    <div className="flex flex-col bg-black rounded-lg border border-slate-800 overflow-hidden min-h-0 min-w-0">
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#0E1118] border-b border-slate-800 shrink-0">
-        <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: accent }}>
+    <div className="flex flex-col bg-black rounded-lg border border-[#DEDAD0] overflow-hidden min-h-0 min-w-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#FBFAF6] border-b border-[#DEDAD0] shrink-0">
+        <span className="text-[13px] font-bold uppercase tracking-wider" style={{ color: accent }}>
           {title}
         </span>
-        <span className="text-[11px] text-slate-300 truncate">{meta.series}</span>
-        <span className="font-mono text-[10.5px] text-slate-400 shrink-0">
+        <span className="text-[13px] text-[#3A3D45] truncate">{meta.series}</span>
+        <span className="font-mono text-[12.5px] text-[#6A6E78] shrink-0">
           {meta.studyDate} · {safeSlice + 1}/{dims.maxSlice + 1}
         </span>
       </div>
@@ -163,11 +163,11 @@ const SingleComparePane: React.FC<{
         }}
       >
         <canvas ref={canvasRef} className="w-full h-full block" />
-        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] text-white/75 drop-shadow">
+        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[12px] text-white/75 drop-shadow">
           {meta.patient} · {meta.modality} · {volume.nx}×{volume.ny}×{volume.nz}
         </div>
       </div>
-      <div className="px-3 py-1 bg-[#0B0E14] border-t border-slate-800/80 flex items-center gap-2 shrink-0">
+      <div className="px-3 py-1 bg-[#F7F4EE] border-t border-[#DEDAD0]/80 flex items-center gap-2 shrink-0">
         <input
           type="range"
           min={0}
@@ -176,7 +176,7 @@ const SingleComparePane: React.FC<{
           onChange={(e) => onSliceChange(Number(e.target.value))}
           className="flex-1 clinical-range"
         />
-        <span className="font-mono text-[10px] text-slate-400 w-16 text-right">
+        <span className="font-mono text-[12px] text-[#6A6E78] w-16 text-right">
           {(safeSlice * dims.sliceSpacing).toFixed(1)} mm
         </span>
       </div>
@@ -304,11 +304,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
   return (
     <div className="flex flex-col h-full min-h-0 gap-2">
       {/* Top comparison control bar */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-[#0E1118] border border-slate-800 text-[11px] shrink-0">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-[#FBFAF6] border border-[#DEDAD0] text-[13px] shrink-0">
         <button
           type="button"
           onClick={onExitCompare}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D2CCBE] bg-[#F0EDE5] text-[#2A2D35] hover:border-[#24406F]/60"
         >
           <ArrowLeft className="w-3 h-3" />
           Volver MPR
@@ -322,8 +322,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
               onClick={() => setPlane(p)}
               className={`px-2 py-1 rounded border capitalize ${
                 plane === p
-                  ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#5E77A0]'
+                  : 'border-[#DEDAD0] bg-[#F3F0E8] text-[#6A6E78] hover:text-[#2A2D35]'
               }`}
             >
               {p}
@@ -331,12 +331,12 @@ export const CompareView: React.FC<CompareViewProps> = ({
           ))}
         </div>
 
-        <label className="inline-flex items-center gap-1.5 text-slate-400">
-          <Link2 className="w-3.5 h-3.5 text-amber-400" />
+        <label className="inline-flex items-center gap-1.5 text-[#6A6E78]">
+          <Link2 className="w-3.5 h-3.5 text-[#9A6A1E]" />
           <select
             value={syncMode}
             onChange={(e) => setSyncMode(e.target.value as SyncMode)}
-            className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-200 text-[11px]"
+            className="px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#2A2D35] text-[13px]"
           >
             <option value="independent">Sin sincronizar (independiente)</option>
             <option value="relative">Índice relativo (%)</option>
@@ -349,7 +349,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
           </select>
         </label>
 
-        <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
+        <label className="inline-flex items-center gap-1.5 text-[#3A3D45] cursor-pointer">
           <input
             type="checkbox"
             checked={syncWW}
@@ -364,7 +364,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
         </label>
 
         {dateDeltaText && (
-          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-amber-300 ml-auto">
+          <span className="inline-flex items-center gap-1 font-mono text-[12.5px] text-[#8A5A12] ml-auto">
             <Calendar className="w-3 h-3" />
             {dateDeltaText}
           </span>
@@ -373,8 +373,8 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       {/* Explicit spatial alignment disclaimer */}
       {secondaryVolume && !sameFrameOfRef && (
-        <div className="flex items-center gap-2 px-3 py-1 rounded bg-amber-950/30 border border-amber-600/40 text-[10.5px] text-amber-200 shrink-0">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+        <div className="flex items-center gap-2 px-3 py-1 rounded bg-[#F6EBD9]/30 border border-[#8A5A12]/40 text-[12.5px] text-[#8A5A12] shrink-0">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[#9A6A1E]" />
           <span>
             Las series no comparten <span className="font-mono">FrameOfReferenceUID</span>. No se
             asume registro espacial exacto; ajusta el corte de forma independiente o con desfase manual.
@@ -384,11 +384,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
 
       {/* Dual selectors */}
       {seriesList.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 shrink-0 text-[11px]">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 shrink-0 text-[13px]">
           <select
             value={primaryUid}
             onChange={(e) => onSelectPrimary(e.target.value)}
-            className="px-2.5 py-1.5 rounded bg-[#0E1118] border border-cyan-500/40 text-slate-100"
+            className="px-2.5 py-1.5 rounded bg-[#FBFAF6] border border-[#24406F]/40 text-[#191C24]"
           >
             {seriesList.map((s) => (
               <option key={s.seriesUid} value={s.seriesUid}>
@@ -400,7 +400,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <select
               value={secondaryUid ?? ''}
               onChange={(e) => onSelectSecondary(e.target.value)}
-              className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#0E1118] border border-amber-500/40 text-slate-100"
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-[#FBFAF6] border border-[#A9662A]/40 text-[#191C24]"
             >
               <option value="">— Selecciona serie previa / comparativa —</option>
               {seriesList.map((s) => (
@@ -412,10 +412,10 @@ export const CompareView: React.FC<CompareViewProps> = ({
             <button
               type="button"
               onClick={onOpenFilesForCompare}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D2CCBE] bg-[#F0EDE5] text-[#2A2D35] hover:border-[#9A6A1E] shrink-0"
               title="Cargar otro estudio DICOM para comparar"
             >
-              <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+              <FolderOpen className="w-3.5 h-3.5 text-[#9A6A1E]" />
               Cargar B
             </button>
           </div>
@@ -453,15 +453,15 @@ export const CompareView: React.FC<CompareViewProps> = ({
             onSliceChange={handleSliceBChange}
           />
         ) : (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-slate-700 bg-[#0A0D13] p-6 text-center">
-            <p className="text-xs text-slate-300 max-w-xs">
+          <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#D2CCBE] bg-[#F8F5EF] p-6 text-center">
+            <p className="text-sm text-[#3A3D45] max-w-xs">
               Importa un segundo estudio DICOM (o elige otra serie del árbol izquierdo) para
               comparar lado a lado.
             </p>
             <button
               type="button"
               onClick={onOpenFilesForCompare}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/20 border border-amber-400/60 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#A9662A]/20 border border-[#9A6A1E]/60 text-sm font-medium text-[#8A5A12] hover:bg-[#A9662A]/30"
             >
               <FolderOpen className="w-3.5 h-3.5" />
               Cargar estudio previo
@@ -471,9 +471,9 @@ export const CompareView: React.FC<CompareViewProps> = ({
       </div>
 
       {/* Compact evolutionary delta tracker */}
-      <div className="rounded-lg border border-slate-800 bg-[#0E1118] p-2.5 shrink-0 max-h-40 overflow-y-auto thin-scroll space-y-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-          <span className="font-semibold uppercase tracking-wider text-slate-300 mr-2">
+      <div className="rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] p-2.5 shrink-0 max-h-40 overflow-y-auto thin-scroll space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+          <span className="font-semibold uppercase tracking-wider text-[#3A3D45] mr-2">
             Evolución de lesiones
           </span>
           <input
@@ -481,7 +481,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
             placeholder="Hallazgo (ej. Cálculo polo inf.)"
-            className="w-40 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+            className="w-40 px-2 py-0.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
           />
           <input
             type="number"
@@ -489,7 +489,7 @@ export const CompareView: React.FC<CompareViewProps> = ({
             value={newPrior}
             onChange={(e) => setNewPrior(e.target.value)}
             placeholder="Previo mm"
-            className="w-20 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100"
+            className="w-20 px-2 py-0.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]"
           />
           <input
             type="number"
@@ -497,42 +497,42 @@ export const CompareView: React.FC<CompareViewProps> = ({
             value={newCurr}
             onChange={(e) => setNewCurr(e.target.value)}
             placeholder="Actual mm"
-            className="w-20 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 font-mono text-slate-100"
+            className="w-20 px-2 py-0.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] font-mono text-[#191C24]"
           />
           <input
             type="text"
             value={newNotes}
             onChange={(e) => setNewNotes(e.target.value)}
             placeholder="Nota evolutiva"
-            className="flex-1 min-w-[120px] px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+            className="flex-1 min-w-[120px] px-2 py-0.5 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[#191C24]"
           />
           <button
             type="button"
             onClick={addDeltaRow}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/60 text-cyan-200 hover:bg-cyan-500/30"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#24406F]/20 border border-[#24406F]/60 text-[#5E77A0] hover:bg-[#24406F]/30"
           >
             <Plus className="w-3 h-3" /> Añadir
           </button>
         </div>
 
         {deltas.length > 0 && (
-          <div className="divide-y divide-slate-800/80 font-mono text-[10.5px]">
+          <div className="divide-y divide-[#DEDAD0]/80 font-mono text-[12.5px]">
             {deltas.map((d) => {
               const diff = d.currentMm - d.priorMm;
               const pct = d.priorMm > 0 ? (diff / d.priorMm) * 100 : 0;
               const sign = diff > 0 ? '+' : '';
               const cls =
                 Math.abs(diff) < 0.5
-                  ? 'text-slate-400'
+                  ? 'text-[#6A6E78]'
                   : diff > 0
-                    ? 'text-rose-400'
-                    : 'text-emerald-400';
+                    ? 'text-[#B44343]'
+                    : 'text-[#0E8A63]';
               return (
                 <div key={d.id} className="flex items-center gap-3 py-1">
-                  <span className="font-sans text-slate-200 font-medium truncate w-44">
+                  <span className="font-sans text-[#2A2D35] font-medium truncate w-44">
                     {d.label}
                   </span>
-                  <span className="text-slate-400">
+                  <span className="text-[#6A6E78]">
                     {d.priorMm.toFixed(1)} → {d.currentMm.toFixed(1)} mm
                   </span>
                   <span className={`font-semibold ${cls}`}>
@@ -540,11 +540,11 @@ export const CompareView: React.FC<CompareViewProps> = ({
                     {diff.toFixed(1)} mm ({sign}
                     {pct.toFixed(1)}%)
                   </span>
-                  <span className="font-sans text-slate-400 truncate flex-1">{d.notes}</span>
+                  <span className="font-sans text-[#6A6E78] truncate flex-1">{d.notes}</span>
                   <button
                     type="button"
                     onClick={() => onChangeDeltas(deltas.filter((x) => x.id !== d.id))}
-                    className="text-slate-500 hover:text-rose-400"
+                    className="text-[#8A8C92] hover:text-[#B44343]"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>

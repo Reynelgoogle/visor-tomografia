@@ -45,19 +45,19 @@ const MenuDropdownList: React.FC<{
   return (
     <div
       role="menu"
-      className={`min-w-[238px] max-w-[300px] py-1 bg-[#11151E] border border-slate-700/85 rounded-md shadow-[0_14px_34px_rgba(0,0,0,0.68)] text-[12px] text-slate-200 select-none ${
+      className={`min-w-[238px] max-w-[300px] py-1 bg-[#F5F2EB] border border-[#D2CCBE]/85 rounded-md shadow-[0_14px_34px_rgba(33,30,26,0.16)] text-[14px] text-[#2A2D35] ${
         alignRight ? 'right-0' : 'left-0'
       }`}
     >
       {entries.map((entry, idx) => {
         if (entry.type === 'separator') {
-          return <div key={`sep-${idx}`} className="my-1 border-t border-slate-800/95" role="separator" />;
+          return <div key={`sep-${idx}`} className="my-1 border-t border-[#DEDAD0]/95" role="separator" />;
         }
         if (entry.type === 'label') {
           return (
             <div
               key={`lbl-${idx}`}
-              className="px-3 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500"
+              className="px-3 pt-1.5 pb-0.5 text-[12px] font-semibold uppercase tracking-wider text-[#8A8C92]"
             >
               {entry.label}
             </div>
@@ -88,15 +88,15 @@ const MenuDropdownList: React.FC<{
                 }}
                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left transition-colors ${
                   entry.disabled
-                    ? 'text-slate-600 cursor-default'
+                    ? 'text-[#A19F97] cursor-default'
                     : isOpen
-                    ? 'bg-cyan-500/18 text-cyan-200'
-                    : 'hover:bg-cyan-500/15 hover:text-slate-50'
+                    ? 'bg-[#24406F]/18 text-[#5E77A0]'
+                    : 'hover:bg-[#24406F]/15 hover:text-[#111318]'
                 }`}
               >
                 <span className="w-3.5 shrink-0" aria-hidden="true" />
                 <span className="flex-1 truncate">{entry.label}</span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <ChevronRight className="w-3.5 h-3.5 text-[#8A8C92] shrink-0" />
               </button>
 
               {isOpen && (
@@ -126,23 +126,23 @@ const MenuDropdownList: React.FC<{
             }}
             className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left transition-colors ${
               entry.disabled
-                ? 'text-slate-600 cursor-default'
+                ? 'text-[#A19F97] cursor-default'
                 : entry.danger
-                ? 'text-rose-300 hover:bg-rose-500/20 hover:text-rose-100'
-                : 'hover:bg-cyan-500/18 hover:text-slate-50'
+                ? 'text-[#A33A3A] hover:bg-[#B44343]/20 hover:text-[#A33A3A]'
+                : 'hover:bg-[#24406F]/18 hover:text-[#111318]'
             }`}
           >
             <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0" aria-hidden="true">
               {entry.checked &&
                 (entry.radio ? (
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#2E4F80]" />
                 ) : (
-                  <Check className="w-3.5 h-3.5 text-cyan-400" />
+                  <Check className="w-3.5 h-3.5 text-[#2E4F80]" />
                 ))}
             </span>
             <span className="flex-1 truncate">{entry.label}</span>
             {entry.shortcut && (
-              <span className="ml-4 font-mono text-[10.5px] text-slate-500 shrink-0">
+              <span className="ml-4 font-mono text-[12.5px] text-[#8A8C92] shrink-0">
                 {entry.shortcut}
               </span>
             )}
@@ -202,16 +202,16 @@ const DesktopMenuBarInner: React.FC<DesktopMenuBarProps> = ({
       ref={barRef}
       role="menubar"
       aria-label="Menú principal de la aplicación"
-      className="h-[30px] flex items-center gap-0.5 px-2 bg-[#090B10] border-b border-slate-800/95 shrink-0 relative z-40 select-none"
+      className="h-[30px] flex items-center gap-0.5 px-2 bg-[#F1F0EA] border-b border-[#DEDAD0]/95 shrink-0 relative z-40"
     >
       {/* Compact native application mark */}
       <button
         type="button"
         onClick={onQuickOpenCredits}
         title="Acerca de Visor de Tomografía"
-        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 mr-1 h-[22px] rounded text-[11.5px] font-semibold tracking-tight text-slate-200 hover:bg-slate-800/70 border-r border-slate-800/90 transition-colors shrink-0"
+        className="inline-flex items-center gap-1.5 pl-1 pr-2.5 mr-1 h-[22px] rounded text-[17px] font-normal tracking-tight font-serif text-[#2A2D35] hover:bg-[#E4E0D5]/70 border-r border-[#DEDAD0]/90 transition-colors shrink-0"
       >
-        <Scan className="w-3.5 h-3.5 text-cyan-400" />
+        <Scan className="w-3.5 h-3.5 text-[#2E4F80]" />
         <span className="hidden sm:inline whitespace-nowrap">Visor MPR · 3D</span>
       </button>
 
@@ -236,10 +236,10 @@ const DesktopMenuBarInner: React.FC<DesktopMenuBarProps> = ({
                 aria-haspopup="menu"
                 aria-expanded={isOpen}
                 onClick={() => setOpenMenuId((cur) => (cur === menu.id ? null : menu.id))}
-                className={`px-2.5 h-[22px] rounded text-[12px] font-normal leading-none transition-colors whitespace-nowrap ${
+                className={`px-2.5 h-[22px] rounded text-[14px] font-normal leading-none transition-colors whitespace-nowrap ${
                   isOpen
-                    ? 'bg-slate-800 text-slate-50'
-                    : 'text-slate-300 hover:bg-slate-800/75 hover:text-slate-50'
+                    ? 'bg-[#E4E0D5] text-[#111318]'
+                    : 'text-[#3A3D45] hover:bg-[#E4E0D5]/75 hover:text-[#111318]'
                 }`}
               >
                 {menu.label}
@@ -264,7 +264,7 @@ const DesktopMenuBarInner: React.FC<DesktopMenuBarProps> = ({
       </div>
 
       {/* Quiet right-aligned active study title */}
-      <div className="hidden lg:flex items-center ml-auto pl-3 text-[11px] text-slate-500 truncate max-w-[360px]">
+      <div className="hidden lg:flex items-center ml-auto pl-3 text-[13px] text-[#8A8C92] truncate max-w-[360px]">
         <span className="truncate">{studyLabel}</span>
       </div>
     </div>

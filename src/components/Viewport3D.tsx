@@ -102,7 +102,8 @@ uniform float uEdgeBoost;
 uniform float uLow;
 uniform float uHigh;
 uniform float uSteps;
-uniform float uSampleScale;
+uniform float uRayVoxelScale;
+uniform float uJitter;
 uniform int uMode;
 uniform int uShowCrosshairs;
 uniform int uShowClipBox;
@@ -152,20 +153,29 @@ vec3 estimateMaskGradient(vec3 p, int targetSeg) {
 }
 
 vec3 shadeBlinnPhong(vec3 baseCol, vec3 normal, vec3 viewDir) {
+  // Orient the normal toward the viewer so surfaces facing us are lit, not
+  // mirrored by abs(dot(...)) — this is what gives the volume real form.
+  vec3 n = dot(normal, viewDir) < 0.0 ? -normal : normal;
   vec3 upHint = abs(viewDir.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
   vec3 right = normalize(cross(upHint, viewDir));
   vec3 up = cross(viewDir, right);
-  vec3 keyLight = normalize(viewDir * 0.65 + right * 0.55 + up * 0.65);
-  vec3 fillLight = normalize(-right * 0.6 + up * 0.3 + viewDir * 0.2);
+  vec3 keyLight = normalize(viewDir * 0.55 + right * 0.45 + up * 0.80);
+  vec3 fillLight = normalize(-right * 0.55 + up * 0.15 + viewDir * 0.35);
 
-  float diff1 = abs(dot(normal, keyLight));
-  float diff2 = abs(dot(normal, fillLight)) * 0.38;
+  float diff1 = max(dot(n, keyLight), 0.0);
+  float diff2 = max(dot(n, fillLight), 0.0) * 0.32;
   vec3 halfVec = normalize(keyLight + viewDir);
-  float spec = pow(max(abs(dot(normal, halfVec)), 0.0), 32.0) * 0.45;
-  float rim = pow(1.0 - max(abs(dot(normal, viewDir)), 0.0), 2.4) * 0.18;
+  float spec = pow(max(dot(n, halfVec), 0.0), 48.0) * 0.22;
+  float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0) * 0.10;
 
-  vec3 lit = baseCol * (0.26 + 0.80 * diff1 + diff2) + vec3(spec) + baseCol * rim;
+  vec3 lit = baseCol * (0.30 + 0.72 * diff1 + diff2) + vec3(spec) + baseCol * rim;
   return mix(baseCol, lit, uShading);
+}
+
+// Filmic tone map (Narkowicz ACES approximation): compresses bone/metal
+// highlights instead of clipping them to a flat white blob.
+vec3 toneMapACES(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
 void main() {
@@ -194,7 +204,9 @@ void main() {
   }
 
   float dt = (tf - tn) / uSteps;
-  float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  // Interactive pass uses jitter to hide banding; the idle refine pass uses a
+  // fixed mid-sample position so the final frame is smooth, not permanently grainy.
+  float jitter = mix(0.5, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453), uJitter);
   float t = tn + jitter * dt;
 
   vec4 acc = vec4(0.0);
@@ -290,7 +302,7 @@ void main() {
       float depthAtten = mix(1.0, 1.0 - acc.a * 0.28, uShading);
       col *= uBrightness * depthAtten;
       float aRef = clamp(segInfo.a * 0.82, 0.0, 1.0);
-      float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uSampleScale * 0.75);
+      float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uRayVoxelScale * 0.75);
       acc.rgb += (1.0 - acc.a) * alpha * col;
       acc.a += (1.0 - acc.a) * alpha;
       if (acc.a > 0.985) break;
@@ -316,7 +328,7 @@ void main() {
         if (uShading > 0.01 || uEdgeBoost > 0.01) {
           vec4 gn = estimateGradient(p);
           if (uEdgeBoost > 0.01) {
-            float edgeFactor = smoothstep(0.004, 0.075, gn.w) * 1.85 + 0.18;
+            float edgeFactor = smoothstep(0.004, 0.075, gn.w) * 1.35 + 0.12;
             boundaryWeight = mix(1.0, edgeFactor, uEdgeBoost);
           }
           if (uShading > 0.01) {
@@ -330,7 +342,7 @@ void main() {
         // the current sample spacing so the result does not depend on uSteps
         // and so a 2-3 voxel bone shell actually becomes opaque.
         float aRef = clamp(a * boundaryWeight * uOpacity, 0.0, 1.0);
-        float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uSampleScale);
+        float alpha = aRef >= 0.9999 ? 1.0 : 1.0 - pow(1.0 - aRef, dt * uRayVoxelScale);
         acc.rgb += (1.0 - acc.a) * alpha * col;
         acc.a += (1.0 - acc.a) * alpha;
         if (acc.a > 0.985) break;
@@ -356,7 +368,11 @@ void main() {
     float g = clamp((meanV - uLow) / max(uHigh - uLow, 0.001), 0.0, 1.0);
     fragColor = vec4(mix(uBgColor, vec3(g), g), 1.0);
   } else {
-    fragColor = vec4(acc.rgb + (1.0 - acc.a) * uBgColor, 1.0);
+    // Tone-map the accumulated volume colour while preserving the chosen
+    // background exactly. Dividing by acc.a gives the un-premultiplied colour.
+    vec3 volCol = acc.a > 0.0001 ? acc.rgb / acc.a : vec3(0.0);
+    vec3 mapped = toneMapACES(volCol * 1.12);
+    fragColor = vec4(mapped * acc.a + (1.0 - acc.a) * uBgColor, 1.0);
   }
 }
 `;
@@ -596,7 +612,6 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     maskTex: WebGLTexture;
     segLutTex: WebGLTexture;
     vbo: WebGLBuffer;
-    supportsFloatLinear: boolean;
     uniforms: Record<string, WebGLUniformLocation | null>;
     draw: (isInteractive?: boolean) => void;
   } | null>(null);
@@ -742,13 +757,11 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     defaultSegLut[3] = 255;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, defaultSegLut);
 
-    const supportsFloatLinear = Boolean(gl.getExtension('OES_texture_float_linear'));
-
     const uniformNames = [
       'uMVP', 'uCamPos', 'uBoxMin', 'uBoxMax', 'uClipMin', 'uClipMax',
       'uInvVolDims', 'uInvMaskDims', 'uInvVoxelSpacing', 'uCursor', 'uBgColor',
       'uThreshold', 'uOpacity', 'uShading', 'uBrightness', 'uEdgeBoost',
-      'uLow', 'uHigh', 'uSteps', 'uSampleScale', 'uMode', 'uShowCrosshairs', 'uShowClipBox',
+      'uLow', 'uHigh', 'uSteps', 'uRayVoxelScale', 'uJitter', 'uMode', 'uShowCrosshairs', 'uShowClipBox',
       'uHasMask', 'uOrtho', 'uRayDir', 'uVol', 'uLUT', 'uMask', 'uSegLUT'
     ];
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
@@ -768,8 +781,11 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
       // Progressive resolution scaling: fast pass during interaction, crisp pass when idle
       const maxDim = isInteractive ? 640 : st.highQuality ? 1536 : 1024;
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
-      const fit = Math.min(1, maxDim / Math.max(rect.width, rect.height));
+      // Final pass is supersampled (2x) then reduced by the browser, which
+      // removes the stair-stepping on bone edges without touching interaction
+      // performance. maxDim still caps the cost on large viewports.
+      const dpr = isInteractive ? 1 : 2;
+      const fit = Math.min(1, maxDim / (Math.max(rect.width, rect.height) * dpr));
       const w = Math.max(2, Math.round(rect.width * dpr * fit));
       const h = Math.max(2, Math.round(rect.height * dpr * fit));
       if (canvas.width !== w || canvas.height !== h) {
@@ -852,9 +868,12 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         : Math.min(480, Math.max(210, Math.round(maxVox * (st.highQuality ? 1 : 0.65))));
       gl.uniform1f(uniforms.uSteps, steps);
       gl.uniform1f(
-        uniforms.uSampleScale,
+        uniforms.uRayVoxelScale,
         Math.max(gpuDimsRef.current.nx, gpuDimsRef.current.ny, gpuDimsRef.current.nz)
       );
+      // Jitter during interaction hides slice banding; the idle refine pass
+      // samples at cell centers so the final image is smooth instead of grainy.
+      gl.uniform1f(uniforms.uJitter, isInteractive ? 1 : 0);
 
       gl.uniform3f(
         uniforms.uInvMaskDims,
@@ -895,7 +914,6 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
       maskTex,
       segLutTex,
       vbo,
-      supportsFloatLinear,
       uniforms,
       draw
     };
@@ -947,7 +965,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   useEffect(() => {
     const st = glStateRef.current;
     if (!st) return;
-    const { gl, vbo, volTex, uniforms, supportsFloatLinear, draw } = st;
+    const { gl, vbo, volTex, uniforms, draw } = st;
 
     const physX = volume.nx * volume.spx;
     const physY = volume.nz * volume.spz;
@@ -988,43 +1006,25 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
     gpuDimsRef.current = { nx: gpuVol.nx, ny: gpuVol.ny, nz: gpuVol.nz };
     const len = gpuVol.data.length;
     const invRange = 1 / Math.max(1e-5, gRange.range);
-    if (supportsFloatLinear) {
-      const halfData = new Uint16Array(len);
-      for (let i = 0; i < len; i++) {
-        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - gRange.min) * invRange));
-        halfData[i] = toHalfFloat(n);
-      }
-      gl.texImage3D(
-        gl.TEXTURE_3D,
-        0,
-        gl.R16F,
-        gpuVol.nx,
-        gpuVol.ny,
-        gpuVol.nz,
-        0,
-        gl.RED,
-        gl.HALF_FLOAT,
-        halfData
-      );
-    } else {
-      const byteData = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        const n = Math.max(0, Math.min(1, (gpuVol.data[i] - gRange.min) * invRange));
-        byteData[i] = (n * 255) | 0;
-      }
-      gl.texImage3D(
-        gl.TEXTURE_3D,
-        0,
-        gl.R8,
-        gpuVol.nx,
-        gpuVol.ny,
-        gpuVol.nz,
-        0,
-        gl.RED,
-        gl.UNSIGNED_BYTE,
-        byteData
-      );
+    // R16F is texture-filterable in WebGL2 core, so use it unconditionally:
+    // 8-bit quantization is what creates the stair-step banding on bone ramps.
+    const halfData = new Uint16Array(len);
+    for (let i = 0; i < len; i++) {
+      const n = Math.max(0, Math.min(1, (gpuVol.data[i] - gRange.min) * invRange));
+      halfData[i] = toHalfFloat(n);
     }
+    gl.texImage3D(
+      gl.TEXTURE_3D,
+      0,
+      gl.R16F,
+      gpuVol.nx,
+      gpuVol.ny,
+      gpuVol.nz,
+      0,
+      gl.RED,
+      gl.HALF_FLOAT,
+      halfData
+    );
 
     draw(false);
   }, [volume]);
@@ -1419,15 +1419,15 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   return (
     <section
       className={`flex flex-col bg-black rounded-lg overflow-hidden min-h-0 min-w-0 border transition-colors ${
-        isActive ? 'border-amber-400' : 'border-slate-800'
+        isActive ? 'border-[#9A6A1E]' : 'border-[#DEDAD0]'
       }`}
       onClick={onActivate}
     >
-      <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0E1118] border-b border-slate-800/80 shrink-0">
-        <span className="text-[11px] font-bold tracking-wider uppercase text-amber-400 whitespace-nowrap">
+      <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#FBFAF6] border-b border-[#DEDAD0]/80 shrink-0">
+        <span className="text-[13px] font-bold tracking-wider uppercase text-[#9A6A1E] whitespace-nowrap">
           Reconstrucción 3D
         </span>
-        <span className="font-mono text-[11px] text-slate-400 ml-auto truncate">
+        <span className="font-mono text-[13px] text-[#6A6E78] ml-auto truncate">
           {modeLabels[settings.renderMode]} · {settings.preset.toUpperCase()}
         </span>
         <button
@@ -1437,7 +1437,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             onResetCamera();
           }}
           title="Restablecer cámara 3D"
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-amber-400 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#9A6A1E] transition-colors"
         >
           <RotateCcw className="w-3 h-3" />
         </button>
@@ -1448,7 +1448,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             onToggleExpand();
           }}
           title={isExpanded ? 'Volver a rejilla' : 'Ampliar vista 3D'}
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-amber-400 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#9A6A1E] transition-colors"
         >
           {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
         </button>
@@ -1459,7 +1459,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             onDisable3D();
           }}
           title="Desactivar vista 3D para ahorrar memoria y GPU"
-          className="p-1 rounded border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition-colors"
+          className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#B44343] hover:border-[#C0504D]/40 transition-colors"
         >
           <Power className="w-3 h-3" />
         </button>
@@ -1467,17 +1467,17 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
       {/* Compact 3D Sculpt / Scissor Bar */}
       <div
-        className="flex items-center gap-1 px-2 py-1 bg-[#0A0D13] border-b border-slate-800/70 overflow-x-auto shrink-0"
+        className="flex items-center gap-1 px-2 py-1 bg-[#F8F5EF] border-b border-[#DEDAD0]/70 overflow-x-auto shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"
           onClick={() => onTool3DChange('orbit')}
           title="Orbitar volumen 3D"
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
             tool3D === 'orbit'
-              ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
-              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+              ? 'bg-[#A9662A]/15 border-[#A9662A]/60 text-[#8A5A12]'
+              : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/60'
           }`}
         >
           <MousePointer2 className="w-3 h-3" />
@@ -1487,10 +1487,10 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => onTool3DChange(tool3D === 'eraseInside' ? 'orbit' : 'eraseInside')}
           title="Dibuja un lazo y borra todo lo de adentro (mesa, costillas, pared)"
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
             tool3D === 'eraseInside'
-              ? 'bg-rose-500/20 border-rose-500/60 text-rose-300'
-              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+              ? 'bg-[#B44343]/20 border-[#C0504D]/60 text-[#A33A3A]'
+              : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/60'
           }`}
         >
           <Scissors className="w-3 h-3" />
@@ -1500,23 +1500,23 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => onTool3DChange(tool3D === 'keepInside' ? 'orbit' : 'keepInside')}
           title="Dibuja un lazo y conserva solo el interior para aislar una zona"
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
             tool3D === 'keepInside'
-              ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-300'
-              : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+              ? 'bg-[#24406F]/20 border-[#24406F]/60 text-[#3F5F8F]'
+              : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/60'
           }`}
         >
           <Crop className="w-3 h-3" />
           Dejar dentro
         </button>
 
-        <div className="h-3.5 w-px bg-slate-800 mx-0.5 shrink-0" />
+        <div className="h-3.5 w-px bg-[#E4E0D5] mx-0.5 shrink-0" />
 
         <button
           type="button"
           onClick={onRemoveTable}
           title="Elimina automáticamente mesa del tomógrafo e islas desconectadas del cuerpo"
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-amber-500/50 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[12.5px] font-medium border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#3A3D45] hover:border-[#A9662A]/50 hover:text-[#8A5A12] transition-colors whitespace-nowrap shrink-0"
         >
           <Eraser className="w-3 h-3" />
           Quitar mesa
@@ -1527,7 +1527,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             type="button"
             onClick={onUndoSculpt}
             title="Deshacer último recorte 3D"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium text-slate-300 hover:text-amber-300 hover:bg-slate-800/60 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[12.5px] font-medium text-[#3A3D45] hover:text-[#8A5A12] hover:bg-[#E4E0D5]/60 transition-colors whitespace-nowrap shrink-0"
           >
             <Undo2 className="w-3 h-3" />
             Deshacer
@@ -1538,7 +1538,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             type="button"
             onClick={onRestoreSculpt}
             title="Restaurar todos los recortes de tijera 3D"
-            className="px-1.5 py-0.5 rounded text-[10.5px] text-slate-400 hover:text-slate-100 underline whitespace-nowrap shrink-0"
+            className="px-1.5 py-0.5 rounded text-[12.5px] text-[#6A6E78] hover:text-[#191C24] underline whitespace-nowrap shrink-0"
           >
             Restaurar
           </button>
@@ -1548,10 +1548,10 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           type="button"
           onClick={() => onCameraChange({ ...localCameraRef.current, ortho: !camera.ortho })}
           title="Alternar proyección Perspectiva / Ortográfica"
-          className={`ml-auto px-2 py-0.5 rounded text-[10px] font-mono border transition-colors whitespace-nowrap shrink-0 ${
+          className={`ml-auto px-2 py-0.5 rounded text-[12px] font-mono border transition-colors whitespace-nowrap shrink-0 ${
             camera.ortho
-              ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
-              : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
+              ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#3F5F8F]'
+              : 'border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#191C24]'
           }`}
         >
           {camera.ortho ? 'ORTO' : 'PERSP'}
@@ -1575,7 +1575,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         <canvas ref={lassoCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none z-10" />
 
         {(glError || contextLost) && (
-          <div className="absolute inset-0 grid place-items-center bg-slate-950/90 p-6 text-center text-xs text-slate-300 z-20">
+          <div className="absolute inset-0 grid place-items-center bg-[#F3F0E8]/90 p-6 text-center text-sm text-[#3A3D45] z-20">
             {contextLost ? 'Contexto WebGL2 suspendido. Restaurando…' : glError}
           </div>
         )}
@@ -1595,7 +1595,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           <text ref={axisHTextRef} x={initH.x * 1.18} y={initH.y * 1.18 + 3} fontSize="7" fontFamily="monospace" fontWeight="700" fill="#84CC16" textAnchor="middle">H</text>
         </svg>
 
-        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[10px] text-white/70 bg-black/50 px-1.5 py-0.5 rounded z-10">
+        <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[12px] text-white/70 bg-black/50 px-1.5 py-0.5 rounded z-10">
           {tool3D === 'orbit'
             ? 'Arrastra: orbitar · Shift/Centro: pan · Rueda: zoom'
             : tool3D === 'eraseInside'

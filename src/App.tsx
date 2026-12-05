@@ -167,26 +167,26 @@ const CursorTelemetry = memo(
 
     return (
       <section className="space-y-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
           {isCT ? 'Densidad bajo el cursor' : 'Intensidad bajo el cursor'}
         </h2>
-        <div className="p-3 rounded-md bg-[#07090D] border border-slate-800/90 space-y-1">
+        <div className="p-3 rounded-md bg-[#F1F0EA] border border-[#DEDAD0]/90 space-y-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-mono text-2xl font-bold text-slate-100">
+            <span className="font-mono text-[26px] font-bold text-[#191C24]">
               {Math.round(readoutVoxel.hu)}
             </span>
-            <span className="font-mono text-xs text-slate-400">{isCT ? 'HU' : 'u'}</span>
+            <span className="font-mono text-sm text-[#6A6E78]">{isCT ? 'HU' : 'u'}</span>
             {isCT && (
-              <span className="ml-auto text-xs text-cyan-400 font-medium truncate">
+              <span className="ml-auto text-sm text-[#2E4F80] font-medium truncate">
                 {tissueNameFromHU(readoutVoxel.hu)}
               </span>
             )}
           </div>
-          <div className="font-mono text-[10.5px] text-slate-400">
+          <div className="font-mono text-[12.5px] text-[#6A6E78]">
             Vóxel ({readoutVoxel.x}, {readoutVoxel.y}, {readoutVoxel.z}) · z{' '}
             {sliceIndexToMm(volume, readoutVoxel.z).toFixed(1)} mm
           </div>
-          <div className="font-mono text-[10px] text-slate-500">
+          <div className="font-mono text-[12px] text-[#8A8C92]">
             LPS {lps[0].toFixed(1)}, {lps[1].toFixed(1)}, {lps[2].toFixed(1)} mm
           </div>
         </div>
@@ -201,11 +201,11 @@ const CursorTelemetryCompact = memo(
     const hu = hoverVoxel ? hoverVoxel.hu : sampleVoxel(volume, pos.x, pos.y, pos.z);
     return (
       <span
-        className="hidden md:inline-flex items-baseline gap-1 px-2 font-mono text-[11px] text-slate-300 whitespace-nowrap shrink-0"
+        className="hidden md:inline-flex items-baseline gap-1 px-2 font-mono text-[13px] text-[#3A3D45] whitespace-nowrap shrink-0"
         title="Densidad HU bajo el cursor"
       >
-        <strong className="font-semibold text-slate-100">{Math.round(hu)}</strong>
-        <span className="text-[10px] text-slate-500">HU</span>
+        <strong className="font-semibold text-[#191C24]">{Math.round(hu)}</strong>
+        <span className="text-[12px] text-[#8A8C92]">HU</span>
       </span>
     );
   }
@@ -2529,7 +2529,7 @@ export function App() {
 
   return (
     <div
-      className="flex flex-col h-dvh min-h-0 bg-[#07090D] text-slate-100 select-none"
+      className="flex flex-col h-dvh min-h-0 bg-[#F1F0EA] text-[#191C24]"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingFiles(true);
@@ -2589,15 +2589,15 @@ export function App() {
 
       {/* ======= Compact Quick-Access Toolbar (Deduplicated) ======= */}
       {showToolbar && (
-        <header className="flex items-center gap-1.5 px-2.5 py-1 bg-[#0E1118] border-b border-slate-800/90 overflow-x-auto no-scrollbar shrink-0">
+        <header className="flex items-center gap-1.5 px-2.5 py-1 bg-[#FBFAF6] border-b border-[#DEDAD0]/90 overflow-x-auto no-scrollbar shrink-0">
           <button
             type="button"
             onClick={handleToggleLeftPanel}
             title={showLeftPanel ? 'Ocultar panel izquierdo (Ctrl+B)' : 'Mostrar panel izquierdo (Ctrl+B)'}
             className={`p-1.5 rounded-md border transition-colors shrink-0 ${
               showLeftPanel
-                ? 'border-slate-800 bg-slate-900/50 text-slate-300 hover:text-slate-100'
-                : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
+                ? 'border-[#DEDAD0] bg-[#F0EDE5]/50 text-[#3A3D45] hover:text-[#191C24]'
+                : 'border-[#24406F]/40 bg-[#24406F]/10 text-[#3F5F8F] hover:bg-[#24406F]/20'
             }`}
             aria-label={showLeftPanel ? 'Ocultar panel izquierdo' : 'Mostrar panel izquierdo'}
           >
@@ -2608,7 +2608,7 @@ export function App() {
             )}
           </button>
 
-          <div className="h-5 w-px bg-slate-800 mx-0.5 shrink-0" />
+          <div className="h-5 w-px bg-[#E4E0D5] mx-0.5 shrink-0" />
 
           <nav className="flex items-center gap-1 shrink-0" aria-label="Herramientas de medición y navegación">
             {toolButtons.map((tb) => {
@@ -2619,19 +2619,19 @@ export function App() {
                   type="button"
                   title={tb.hint}
                   onClick={() => setTool(tb.id)}
-                  className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/60'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 border border-transparent'
+                      ? 'bg-[#24406F]/15 text-[#3F5F8F] border border-[#24406F]/60'
+                      : 'text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/70 border border-transparent'
                   }`}
                 >
                   {tb.icon}
-                  <span className="hidden xl:inline">{tb.label}</span>
+                  <span className="hidden min-[2100px]:inline">{tb.label}</span>
                 </button>
               );
             })}
             {tool === 'roi' && (
-              <div className="inline-flex items-center gap-0.5 bg-[#07090D] border border-emerald-500/35 rounded-md p-0.5 shrink-0">
+              <div className="inline-flex items-center gap-0.5 bg-[#F1F0EA] border border-[#0E8A63]/35 rounded-md p-0.5 shrink-0">
                 {(
                   [
                     { id: 'ellipse', label: 'Elip' },
@@ -2644,10 +2644,10 @@ export function App() {
                     key={sh.id}
                     type="button"
                     onClick={() => setRoiShape(sh.id)}
-                    className={`px-1.5 py-1 rounded text-[10.5px] font-mono transition-colors ${
+                    className={`px-1.5 py-1 rounded text-[12.5px] font-mono transition-colors ${
                       roiShape === sh.id
-                        ? 'bg-emerald-500/25 text-emerald-200'
-                        : 'text-slate-400 hover:text-slate-100'
+                        ? 'bg-[#0E8A63]/25 text-[#0F7A5A]'
+                        : 'text-[#6A6E78] hover:text-[#191C24]'
                     }`}
                   >
                     {sh.label}
@@ -2656,7 +2656,7 @@ export function App() {
               </div>
             )}
             {tool === 'annotate' && (
-              <div className="inline-flex items-center gap-0.5 bg-[#07090D] border border-amber-500/35 rounded-md p-0.5 shrink-0">
+              <div className="inline-flex items-center gap-0.5 bg-[#F1F0EA] border border-[#A9662A]/35 rounded-md p-0.5 shrink-0">
                 {(
                   [
                     { id: 'arrow', label: 'Flecha' },
@@ -2668,10 +2668,10 @@ export function App() {
                     key={ak.id}
                     type="button"
                     onClick={() => setAnnotationKind(ak.id)}
-                    className={`px-1.5 py-1 rounded text-[10.5px] font-mono transition-colors ${
+                    className={`px-1.5 py-1 rounded text-[12.5px] font-mono transition-colors ${
                       annotationKind === ak.id
-                        ? 'bg-amber-500/25 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-100'
+                        ? 'bg-[#A9662A]/25 text-[#8A5A12]'
+                        : 'text-[#6A6E78] hover:text-[#191C24]'
                     }`}
                   >
                     {ak.label}
@@ -2681,17 +2681,17 @@ export function App() {
             )}
           </nav>
 
-          <div className="h-5 w-px bg-slate-800 mx-0.5 shrink-0" />
+          <div className="h-5 w-px bg-[#E4E0D5] mx-0.5 shrink-0" />
 
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setCinePlaying((p) => !p)}
               title="Reproducir / Pausar Cine (Espacio)"
-              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium border transition-colors whitespace-nowrap shrink-0 ${
                 cinePlaying
-                  ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
-                  : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
+                  ? 'bg-[#A9662A]/15 border-[#A9662A]/60 text-[#8A5A12]'
+                  : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/70'
               }`}
             >
               {cinePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -2702,10 +2702,10 @@ export function App() {
               type="button"
               onClick={() => setShowCrosshairs((v) => !v)}
               title="Mostrar / ocultar líneas de referencia MPR (L)"
-              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium border transition-colors whitespace-nowrap shrink-0 ${
                 showCrosshairs
-                  ? 'bg-slate-800 border-slate-700 text-slate-200'
-                  : 'border-transparent text-slate-500 hover:text-slate-200'
+                  ? 'bg-[#E4E0D5] border-[#D2CCBE] text-[#2A2D35]'
+                  : 'border-transparent text-[#8A8C92] hover:text-[#2A2D35]'
               }`}
             >
               {showCrosshairs ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -2716,10 +2716,10 @@ export function App() {
               type="button"
               onClick={() => setInvert((v) => !v)}
               title="Invertir escala de grises (I)"
-              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium border transition-colors whitespace-nowrap shrink-0 ${
                 invert
-                  ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
-                  : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
+                  ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#3F5F8F]'
+                  : 'border-transparent text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/70'
               }`}
             >
               <Sun className="w-3.5 h-3.5" />
@@ -2732,7 +2732,7 @@ export function App() {
           {!showRightPanel && <CursorTelemetryCompact volume={volume} pos={pos} />}
 
           {/* Layout Selector */}
-          <div className="flex items-center gap-1 p-0.5 bg-[#07090D] border border-slate-800 rounded-md shrink-0">
+          <div className="flex items-center gap-1 p-0.5 bg-[#F1F0EA] border border-[#DEDAD0] rounded-md shrink-0">
             {(
               [
                 { id: 'mprStrip', label: '1×3 MPR', needs3D: false },
@@ -2749,12 +2749,12 @@ export function App() {
                   setLayout(item.id);
                   if (item.id === 'volume') setActiveView('volume');
                 }}
-                className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2 py-1 rounded text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   layout === item.id
                     ? item.needs3D
-                      ? 'bg-amber-500/20 text-amber-300'
-                      : 'bg-cyan-500/20 text-cyan-300'
-                    : 'text-slate-400 hover:text-slate-100'
+                      ? 'bg-[#A9662A]/20 text-[#8A5A12]'
+                      : 'bg-[#24406F]/20 text-[#3F5F8F]'
+                    : 'text-[#6A6E78] hover:text-[#191C24]'
                 }`}
               >
                 {item.label}
@@ -2764,9 +2764,9 @@ export function App() {
               type="button"
               onClick={() => setUrologyModalOpen(true)}
               title="Abrir módulo clínico de Urología"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-cyan-200 hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[13px] font-medium text-[#3A3D45] hover:text-[#5E77A0] hover:bg-[#E4E0D5]/70 transition-colors whitespace-nowrap shrink-0"
             >
-              <Stethoscope className="w-3.5 h-3.5 text-cyan-400" />
+              <Stethoscope className="w-3.5 h-3.5 text-[#2E4F80]" />
               <span className="hidden 2xl:inline">Urología</span>
             </button>
             <button
@@ -2775,14 +2775,14 @@ export function App() {
                 setLayout((cur) => (cur === 'compare' ? (enabled3D ? 'quad' : 'mprStrip') : 'compare'))
               }
               title="Comparación lado a lado (previo vs actual)"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 layout === 'compare'
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'text-slate-400 hover:text-slate-100'
+                  ? 'bg-[#0E8A63]/20 text-[#0F7A5A]'
+                  : 'text-[#6A6E78] hover:text-[#191C24]'
               }`}
             >
               <Columns2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Comparar</span>
+              <span className="hidden min-[2100px]:inline">Comparar</span>
             </button>
           </div>
 
@@ -2791,13 +2791,13 @@ export function App() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             title="Abrir archivos DICOM o paquete .zip (Ctrl+O)"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#24406F] hover:bg-[#2E4F80] text-[#F7F4EC] text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <Upload className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Abrir DICOM</span>
           </button>
 
-          <div className="h-5 w-px bg-slate-800 mx-0.5 shrink-0" />
+          <div className="h-5 w-px bg-[#E4E0D5] mx-0.5 shrink-0" />
 
           <button
             type="button"
@@ -2809,8 +2809,8 @@ export function App() {
             }
             className={`p-1.5 rounded-md border transition-colors shrink-0 ${
               isFocusMode
-                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
-                : 'border-slate-800 bg-slate-900/50 text-slate-400 hover:text-slate-100'
+                ? 'border-[#24406F]/60 bg-[#24406F]/15 text-[#3F5F8F]'
+                : 'border-[#DEDAD0] bg-[#F0EDE5]/50 text-[#6A6E78] hover:text-[#191C24]'
             }`}
             aria-label="Alternar modo visor protagonista"
           >
@@ -2823,8 +2823,8 @@ export function App() {
             title={showRightPanel ? 'Ocultar panel derecho (Ctrl+J)' : 'Mostrar panel derecho (Ctrl+J)'}
             className={`p-1.5 rounded-md border transition-colors shrink-0 ${
               showRightPanel
-                ? 'border-slate-800 bg-slate-900/50 text-slate-300 hover:text-slate-100'
-                : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
+                ? 'border-[#DEDAD0] bg-[#F0EDE5]/50 text-[#3A3D45] hover:text-[#191C24]'
+                : 'border-[#24406F]/40 bg-[#24406F]/10 text-[#3F5F8F] hover:bg-[#24406F]/20'
             }`}
             aria-label={showRightPanel ? 'Ocultar panel derecho' : 'Mostrar panel derecho'}
           >
@@ -2842,23 +2842,23 @@ export function App() {
         {/* Left Panel: Study, Series, Window & MPR */}
         {showLeftPanel && (
           <aside
-            className={`w-full ${sidebarSizes.left} shrink-0 bg-[#0E1118] border-b lg:border-b-0 lg:border-r border-slate-800/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-2 lg:order-1`}
+            className={`w-full ${sidebarSizes.left} shrink-0 bg-[#FBFAF6] border-b lg:border-b-0 lg:border-r border-[#DEDAD0]/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-2 lg:order-1`}
           >
             {/* Study Metadata */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
                   Estudio activo
                 </h2>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[10.5px] text-cyan-400">
+                  <span className="font-mono text-[12.5px] text-[#2E4F80]">
                     {volume.meta.modality} · {volume.meta.isSynthetic ? 'Prueba' : 'Local'}
                   </span>
                   <button
                     type="button"
                     onClick={handleToggleLeftPanel}
                     title="Ocultar panel izquierdo (Ctrl+B)"
-                    className="hidden lg:inline-flex p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/80 transition-colors"
+                    className="hidden lg:inline-flex p-0.5 rounded text-[#8A8C92] hover:text-[#2A2D35] hover:bg-[#E4E0D5]/80 transition-colors"
                     aria-label="Ocultar panel izquierdo"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
@@ -2866,64 +2866,64 @@ export function App() {
                 </div>
               </div>
 
-              <div className="space-y-1 text-xs border-t border-b border-slate-800/80 py-2">
+              <div className="space-y-1 text-sm border-t border-b border-[#DEDAD0]/80 py-2">
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Paciente</span>
-                  <span className="font-medium text-slate-200 text-right truncate flex items-center gap-1">
-                    {anonymize && <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />}
+                  <span className="text-[#8A8C92]">Paciente</span>
+                  <span className="font-medium text-[#2A2D35] text-right truncate flex items-center gap-1">
+                    {anonymize && <ShieldCheck className="w-3 h-3 text-[#0E8A63] shrink-0" />}
                     <span className="truncate">{displayMeta.patient}</span>
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Estudio</span>
-                  <span className="text-slate-300 text-right truncate">{displayMeta.study}</span>
+                  <span className="text-[#8A8C92]">Estudio</span>
+                  <span className="text-[#3A3D45] text-right truncate">{displayMeta.study}</span>
                 </div>
                 {displayMeta.phaseLabel && displayMeta.phaseLabel !== 'Estándar' && (
                   <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Fase</span>
-                    <span className="text-cyan-300 text-right truncate">{displayMeta.phaseLabel}</span>
+                    <span className="text-[#8A8C92]">Fase</span>
+                    <span className="text-[#3F5F8F] text-right truncate">{displayMeta.phaseLabel}</span>
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Matriz</span>
-                  <span className="font-mono text-slate-300">
+                  <span className="text-[#8A8C92]">Matriz</span>
+                  <span className="font-mono text-[#3A3D45]">
                     {volume.nx}×{volume.ny}×{volume.nz}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Vóxel</span>
-                  <span className="font-mono text-slate-300">
+                  <span className="text-[#8A8C92]">Vóxel</span>
+                  <span className="font-mono text-[#3A3D45]">
                     {volume.spx.toFixed(2)}×{volume.spy.toFixed(2)}×{volume.spz.toFixed(2)} mm
                     {volume.geometry?.irregularSpacing ? ' · ΔZ!' : ''}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Adquisición</span>
-                  <span className="font-mono text-slate-400 truncate">
+                  <span className="text-[#8A8C92]">Adquisición</span>
+                  <span className="font-mono text-[#6A6E78] truncate">
                     {displayMeta.kvp} · {displayMeta.tubeCurrent}
                   </span>
                 </div>
               </div>
 
               {loadProgress && (
-                <div className="p-2.5 rounded-md bg-[#141923] border border-cyan-500/40 space-y-1.5">
+                <div className="p-2.5 rounded-md bg-[#F6F3EC] border border-[#24406F]/40 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-cyan-300 font-medium truncate">
+                    <span className="text-[13px] text-[#3F5F8F] font-medium truncate">
                       {loadProgress.message}
                     </span>
                     <button
                       type="button"
                       onClick={handleCancelLoad}
                       title="Cancelar carga DICOM"
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-500/40 text-[10px] text-rose-200 hover:bg-rose-900/60 shrink-0"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#F7E6E4]/60 border border-[#C0504D]/40 text-[12px] text-[#A33A3A] hover:bg-[#F0D9D6]/60 shrink-0"
                     >
                       <X className="w-3 h-3" />
                       Cancelar
                     </button>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-[#E4E0D5] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-cyan-400 transition-all"
+                      className="h-full bg-[#2E4F80] transition-all"
                       style={{
                         width: `${Math.min(
                           100,
@@ -2936,12 +2936,12 @@ export function App() {
               )}
 
               {loadError && (
-                <div className="p-2.5 rounded-md bg-rose-950/50 border border-rose-500/40 text-[11px] text-rose-200 leading-relaxed">
+                <div className="p-2.5 rounded-md bg-[#F7E6E4]/50 border border-[#C0504D]/40 text-[13px] text-[#A33A3A] leading-relaxed">
                   {loadError}
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-400 leading-relaxed">{loadMessage}</p>
+              <p className="text-[13px] text-[#6A6E78] leading-relaxed">{loadMessage}</p>
 
               {/* Hierarchical Patient → Study → Series Browser */}
               {loadedSeries.length > 0 && (
@@ -2959,9 +2959,9 @@ export function App() {
             </section>
 
           {/* Window / Level & 2D LUT */}
-          <section className="space-y-2.5 pt-2 border-t border-slate-800/80">
+          <section className="space-y-2.5 pt-2 border-t border-[#DEDAD0]/80">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
                 Ventana HU (WW / WL)
               </h2>
               <div className="flex items-center gap-2">
@@ -2969,7 +2969,7 @@ export function App() {
                   type="button"
                   onClick={() => setSavingPresetInline((v) => !v)}
                   title="Guardar la ventana WW/WL actual como preset"
-                  className="inline-flex items-center gap-0.5 text-[10.5px] text-slate-400 hover:text-cyan-300 font-medium"
+                  className="inline-flex items-center gap-0.5 text-[12.5px] text-[#6A6E78] hover:text-[#3F5F8F] font-medium"
                 >
                   <Plus className="w-3 h-3" />
                   Guardar
@@ -2977,7 +2977,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleAutoWindow}
-                  className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium"
+                  className="text-[13px] text-[#2E4F80] hover:text-[#3F5F8F] font-medium"
                 >
                   Auto
                 </button>
@@ -3008,7 +3008,7 @@ export function App() {
                     }
                   }}
                   placeholder={`Nombre (${Math.round(ww)}/${Math.round(wl)})`}
-                  className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-[#141923] border border-cyan-500/50 rounded text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                  className="flex-1 min-w-0 px-2 py-1 text-[13px] bg-[#F6F3EC] border border-[#24406F]/50 rounded text-[#191C24] placeholder:text-[#A19F97] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -3029,14 +3029,14 @@ export function App() {
                     setSavingPresetInline(false);
                     showToast('Preset W/L guardado');
                   }}
-                  className="px-2 py-1 rounded bg-cyan-500 text-slate-950 text-[10.5px] font-semibold disabled:opacity-40"
+                  className="px-2 py-1 rounded bg-[#24406F] text-[#F7F4EC] text-[12.5px] font-semibold disabled:opacity-40"
                 >
                   OK
                 </button>
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-2 gap-1">
               {allWindowPresets.map((p) => {
                 const active = Math.round(ww) === p.ww && Math.round(wl) === p.wl;
                 return (
@@ -3047,12 +3047,12 @@ export function App() {
                       setWW(p.ww);
                       setWL(p.wl);
                     }}
-                    className={`px-1.5 py-1.5 rounded text-[11px] font-medium border truncate transition-colors ${
+                    className={`px-1.5 py-1.5 rounded text-[13px] font-medium leading-tight text-center border whitespace-normal break-words transition-colors ${
                       active
-                        ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
+                        ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#3F5F8F]'
                         : p.isCustom
-                          ? 'bg-[#141923] border-emerald-500/35 text-emerald-200 hover:border-emerald-400'
-                          : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                          ? 'bg-[#F6F3EC] border-[#0E8A63]/35 text-[#0F7A5A] hover:border-[#0E8A63]'
+                          : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
                     }`}
                     title={`${p.label}: WW ${p.ww} / WL ${p.wl}${p.isCustom ? ' (personalizado)' : ''}`}
                   >
@@ -3064,9 +3064,9 @@ export function App() {
 
             <div className="space-y-2">
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <label htmlFor="rngWW" className="text-slate-300">Ancho (WW)</label>
-                  <span className="font-mono text-cyan-400">{Math.round(ww)} HU</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <label htmlFor="rngWW" className="text-[#3A3D45]">Ancho (WW)</label>
+                  <span className="font-mono text-[#2E4F80]">{Math.round(ww)} HU</span>
                 </div>
                 <input
                   id="rngWW"
@@ -3079,9 +3079,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <label htmlFor="rngWL" className="text-slate-300">Nivel (WL)</label>
-                  <span className="font-mono text-cyan-400">{Math.round(wl)} HU</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <label htmlFor="rngWL" className="text-[#3A3D45]">Nivel (WL)</label>
+                  <span className="font-mono text-[#2E4F80]">{Math.round(wl)} HU</span>
                 </div>
                 <input
                   id="rngWL"
@@ -3096,17 +3096,17 @@ export function App() {
             </div>
 
             <div>
-              <div className="text-[11px] text-slate-400 mb-1">Mapa de color 2D (LUT)</div>
-              <div className="grid grid-cols-5 gap-1">
+              <div className="text-[13px] text-[#6A6E78] mb-1">Mapa de color 2D (LUT)</div>
+              <div className="grid grid-cols-3 gap-1">
                 {COLORMAP_OPTIONS.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setColormap(c.id)}
-                    className={`px-1 py-1 rounded text-[10px] font-medium border truncate transition-colors ${
+                    className={`px-1 py-1 rounded text-[12px] font-medium leading-tight text-center border whitespace-normal break-words transition-colors ${
                       colormap === c.id
-                        ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
-                        : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                        ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#3F5F8F]'
+                        : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
                     }`}
                   >
                     {c.label}
@@ -3117,15 +3117,15 @@ export function App() {
           </section>
 
           {/* MPR Projection & Oblique & Slices */}
-          <section className="space-y-2.5 pt-2 border-t border-slate-800/80">
+          <section className="space-y-2.5 pt-2 border-t border-[#DEDAD0]/80">
             <div className="flex items-center justify-between">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-cyan-400" />
+              <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78] flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-[#2E4F80]" />
                 MPR y Proyección Slab
               </h2>
             </div>
 
-            <div className="grid grid-cols-4 gap-1 p-0.5 bg-[#07090D] border border-slate-800 rounded-md">
+            <div className="grid grid-cols-4 gap-1 p-0.5 bg-[#F1F0EA] border border-[#DEDAD0] rounded-md">
               {(
                 [
                   { id: 'thin', label: 'Fino' },
@@ -3138,10 +3138,10 @@ export function App() {
                   key={m.id}
                   type="button"
                   onClick={() => setProjMode(m.id)}
-                  className={`py-1 rounded text-[11px] font-medium transition-colors ${
+                  className={`py-1 rounded text-[13px] font-medium transition-colors ${
                     projMode === m.id
-                      ? 'bg-cyan-500/20 text-cyan-300'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-[#24406F]/20 text-[#3F5F8F]'
+                      : 'text-[#6A6E78] hover:text-[#2A2D35]'
                   }`}
                 >
                   {m.label}
@@ -3151,9 +3151,9 @@ export function App() {
 
             {projMode !== 'thin' && (
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Espesor Slab</span>
-                  <span className="font-mono text-cyan-400">{slabMm.toFixed(0)} mm</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Espesor Slab</span>
+                  <span className="font-mono text-[#2E4F80]">{slabMm.toFixed(0)} mm</span>
                 </div>
                 <input
                   type="range"
@@ -3169,15 +3169,15 @@ export function App() {
 
             <div className="space-y-2">
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Oblicuo Eje 1 (Giro)</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Oblicuo Eje 1 (Giro)</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-cyan-400">{obliqueDeg.toFixed(0)}°</span>
+                    <span className="font-mono text-[#2E4F80]">{obliqueDeg.toFixed(0)}°</span>
                     {obliqueDeg !== 0 && (
                       <button
                         type="button"
                         onClick={() => setObliqueDeg(0)}
-                        className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                        className="text-[12px] text-[#6A6E78] hover:text-[#3F5F8F] underline"
                       >
                         0°
                       </button>
@@ -3195,15 +3195,15 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Oblicuo Eje 2 (Cabeceo)</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Oblicuo Eje 2 (Cabeceo)</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-cyan-400">{obliqueTiltDeg.toFixed(0)}°</span>
+                    <span className="font-mono text-[#2E4F80]">{obliqueTiltDeg.toFixed(0)}°</span>
                     {obliqueTiltDeg !== 0 && (
                       <button
                         type="button"
                         onClick={() => setObliqueTiltDeg(0)}
-                        className="text-[10px] text-slate-400 hover:text-cyan-300 underline"
+                        className="text-[12px] text-[#6A6E78] hover:text-[#3F5F8F] underline"
                       >
                         0°
                       </button>
@@ -3220,9 +3220,9 @@ export function App() {
                   className="w-full clinical-range"
                 />
               </div>
-              <div className="flex items-center justify-between text-[11px] pt-0.5">
-                <span className="text-slate-400">Interpolación</span>
-                <div className="inline-flex gap-0.5 p-0.5 bg-[#07090D] border border-slate-800 rounded">
+              <div className="flex items-center justify-between text-[13px] pt-0.5">
+                <span className="text-[#6A6E78]">Interpolación</span>
+                <div className="inline-flex gap-0.5 p-0.5 bg-[#F1F0EA] border border-[#DEDAD0] rounded">
                   {(
                     [
                       { id: 'linear', label: 'Lineal' },
@@ -3233,10 +3233,10 @@ export function App() {
                       key={im.id}
                       type="button"
                       onClick={() => setInterpolation(im.id)}
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium transition-colors ${
+                      className={`px-2 py-0.5 rounded text-[12.5px] font-medium transition-colors ${
                         interpolation === im.id
-                          ? 'bg-cyan-500/20 text-cyan-300'
-                          : 'text-slate-400 hover:text-slate-200'
+                          ? 'bg-[#24406F]/20 text-[#3F5F8F]'
+                          : 'text-[#6A6E78] hover:text-[#2A2D35]'
                       }`}
                     >
                       {im.label}
@@ -3248,9 +3248,9 @@ export function App() {
 
             <div className="space-y-1.5 pt-1">
               <div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-pink-400 font-medium">Axial · Z</span>
-                  <span className="font-mono text-slate-300">
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-[#B84A78] font-medium">Axial · Z</span>
+                  <span className="font-mono text-[#3A3D45]">
                     {pos.z + 1}/{volume.nz} · {(pos.z * volume.spz).toFixed(0)} mm
                   </span>
                 </div>
@@ -3264,9 +3264,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-cyan-400 font-medium">Coronal · Y</span>
-                  <span className="font-mono text-slate-300">
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-[#2E4F80] font-medium">Coronal · Y</span>
+                  <span className="font-mono text-[#3A3D45]">
                     {pos.y + 1}/{volume.ny} · {(pos.y * volume.spy).toFixed(0)} mm
                   </span>
                 </div>
@@ -3280,9 +3280,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-lime-400 font-medium">Sagital · X</span>
-                  <span className="font-mono text-slate-300">
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-[#5E7A1E] font-medium">Sagital · X</span>
+                  <span className="font-mono text-[#3A3D45]">
                     {pos.x + 1}/{volume.nx} · {(pos.x * volume.spx).toFixed(0)} mm
                   </span>
                 </div>
@@ -3296,9 +3296,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-slate-400">Velocidad Cine</span>
-                  <span className="font-mono text-slate-300">{cineFps} fps</span>
+                <div className="flex justify-between text-[13px]">
+                  <span className="text-[#6A6E78]">Velocidad Cine</span>
+                  <span className="font-mono text-[#3A3D45]">{cineFps} fps</span>
                 </div>
                 <input
                   type="range"
@@ -3321,23 +3321,23 @@ export function App() {
             onClick={handleToggleLeftPanel}
             title="Mostrar panel izquierdo (Ctrl+B)"
             aria-label="Mostrar panel izquierdo"
-            className="hidden lg:flex items-center justify-center w-3 shrink-0 bg-[#0B0E14] hover:bg-cyan-500/15 border-r border-slate-800/80 text-slate-600 hover:text-cyan-300 transition-colors order-1"
+            className="hidden lg:flex items-center justify-center w-3 shrink-0 bg-[#F7F4EE] hover:bg-[#24406F]/15 border-r border-[#DEDAD0]/80 text-[#A19F97] hover:text-[#3F5F8F] transition-colors order-1"
           >
             <ChevronRight className="w-3 h-3" />
           </button>
         )}
 
         {/* Central 2D/3D Viewport Stage */}
-        <main className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 p-1.5 bg-[#07090D] relative order-1 lg:order-2 flex flex-col">
+        <main className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 p-1.5 bg-[#F1F0EA] relative order-1 lg:order-2 flex flex-col">
           {/* Show floating load progress when left panel is collapsed */}
           {!showLeftPanel && loadProgress && (
-            <div className="mb-1.5 px-3 py-1.5 rounded-md bg-[#0E1118] border border-cyan-500/40 flex items-center gap-3 shrink-0">
-              <span className="text-[11px] text-cyan-300 font-medium truncate">
+            <div className="mb-1.5 px-3 py-1.5 rounded-md bg-[#FBFAF6] border border-[#24406F]/40 flex items-center gap-3 shrink-0">
+              <span className="text-[13px] text-[#3F5F8F] font-medium truncate">
                 {loadProgress.message}
               </span>
-              <div className="h-1.5 w-32 bg-slate-800 rounded-full overflow-hidden ml-auto shrink-0">
+              <div className="h-1.5 w-32 bg-[#E4E0D5] rounded-full overflow-hidden ml-auto shrink-0">
                 <div
-                  className="h-full bg-cyan-400 transition-all"
+                  className="h-full bg-[#2E4F80] transition-all"
                   style={{
                     width: `${Math.min(
                       100,
@@ -3349,19 +3349,19 @@ export function App() {
               <button
                 type="button"
                 onClick={handleCancelLoad}
-                className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/40 text-[10.5px] text-rose-200 hover:bg-rose-900/60 shrink-0"
+                className="px-2 py-0.5 rounded bg-[#F7E6E4]/60 border border-[#C0504D]/40 text-[12.5px] text-[#A33A3A] hover:bg-[#F0D9D6]/60 shrink-0"
               >
                 Cancelar
               </button>
             </div>
           )}
           {!showLeftPanel && loadError && (
-            <div className="mb-1.5 px-3 py-1.5 rounded-md bg-rose-950/60 border border-rose-500/40 text-[11px] text-rose-200 flex items-center justify-between gap-2 shrink-0">
+            <div className="mb-1.5 px-3 py-1.5 rounded-md bg-[#F7E6E4]/60 border border-[#C0504D]/40 text-[13px] text-[#A33A3A] flex items-center justify-between gap-2 shrink-0">
               <span className="truncate">{loadError}</span>
               <button
                 type="button"
                 onClick={() => setLoadError(null)}
-                className="text-rose-300 hover:text-white shrink-0"
+                className="text-[#A33A3A] hover:text-white shrink-0"
               >
                 ×
               </button>
@@ -3389,10 +3389,10 @@ export function App() {
               />
             </div>
           ) : (
-          <div className={`flex-1 min-h-0 ${gridClassName}`}>
+          <div className={`flex-1 min-h-0 min-w-0 ${gridClassName}`}>
             {shouldRenderView('axial') && (
-              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-1 min-h-0 flex' : 'min-h-0 flex'}>
-                <div className="flex-1 min-h-0 flex [&>*]:flex-1">
+              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-1 min-h-0 min-w-0 flex' : 'min-h-0 min-w-0 flex'}>
+                <div className="flex-1 min-h-0 min-w-0 flex [&>*]:flex-1">
                   <Viewport2D
                     plane="axial"
                     volume={volume}
@@ -3447,8 +3447,8 @@ export function App() {
             )}
 
             {shouldRenderView('coronal') && (
-              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-2 min-h-0 flex' : 'min-h-0 flex'}>
-                <div className="flex-1 min-h-0 flex [&>*]:flex-1">
+              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-2 min-h-0 min-w-0 flex' : 'min-h-0 min-w-0 flex'}>
+                <div className="flex-1 min-h-0 min-w-0 flex [&>*]:flex-1">
                   <Viewport2D
                     plane="coronal"
                     volume={volume}
@@ -3503,8 +3503,8 @@ export function App() {
             )}
 
             {shouldRenderView('sagital') && (
-              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-3 min-h-0 flex' : 'min-h-0 flex'}>
-                <div className="flex-1 min-h-0 flex [&>*]:flex-1">
+              <div className={layout === 'threePlusOne' ? 'lg:col-start-1 lg:row-start-3 min-h-0 min-w-0 flex' : 'min-h-0 min-w-0 flex'}>
+                <div className="flex-1 min-h-0 min-w-0 flex [&>*]:flex-1">
                   <Viewport2D
                     plane="sagital"
                     volume={volume}
@@ -3562,11 +3562,11 @@ export function App() {
               <div
                 className={
                   layout === 'threePlusOne'
-                    ? 'lg:col-start-2 lg:row-start-1 lg:row-span-3 min-h-0 flex'
-                    : 'min-h-0 flex'
+                    ? 'lg:col-start-2 lg:row-start-1 lg:row-span-3 min-h-0 min-w-0 flex'
+                    : 'min-h-0 min-w-0 flex'
                 }
               >
-                <div className="flex-1 min-h-0 flex [&>*]:flex-1">
+                <div className="flex-1 min-h-0 min-w-0 flex [&>*]:flex-1">
                   <Viewport3D
                     volume={volume}
                     pos={pos}
@@ -3604,13 +3604,13 @@ export function App() {
           )}
 
           {isDraggingFiles && (
-            <div className="absolute inset-2 z-30 rounded-lg border-2 border-dashed border-cyan-400 bg-slate-950/85 grid place-items-center pointer-events-none">
+            <div className="absolute inset-2 z-30 rounded-lg border-2 border-dashed border-[#2E4F80] bg-[#F3F0E8]/85 grid place-items-center pointer-events-none">
               <div className="text-center space-y-1.5">
-                <Upload className="w-8 h-8 text-cyan-400 mx-auto" />
-                <p className="text-sm font-semibold text-slate-100">
+                <Upload className="w-8 h-8 text-[#2E4F80] mx-auto" />
+                <p className="text-[15px] font-semibold text-[#191C24]">
                   Suelta archivos DICOM, carpeta o archivo .zip aquí
                 </p>
-                <p className="text-xs text-slate-400">
+                <p className="text-sm text-[#6A6E78]">
                   El estudio se reconstruirá localmente en tu navegador
                 </p>
               </div>
@@ -3625,7 +3625,7 @@ export function App() {
             onClick={handleToggleRightPanel}
             title="Mostrar panel derecho (Ctrl+J)"
             aria-label="Mostrar panel derecho"
-            className="hidden lg:flex items-center justify-center w-3 shrink-0 bg-[#0B0E14] hover:bg-cyan-500/15 border-l border-slate-800/80 text-slate-600 hover:text-cyan-300 transition-colors order-3"
+            className="hidden lg:flex items-center justify-center w-3 shrink-0 bg-[#F7F4EE] hover:bg-[#24406F]/15 border-l border-[#DEDAD0]/80 text-[#A19F97] hover:text-[#3F5F8F] transition-colors order-3"
           >
             <ChevronLeft className="w-3 h-3" />
           </button>
@@ -3634,7 +3634,7 @@ export function App() {
         {/* Right Panel: Live HU Probe, 3D Reconstruction Studio & Measurements */}
         {showRightPanel && (
           <aside
-            className={`w-full ${sidebarSizes.right} shrink-0 bg-[#0E1118] border-t lg:border-t-0 lg:border-l border-slate-800/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-3`}
+            className={`w-full ${sidebarSizes.right} shrink-0 bg-[#FBFAF6] border-t lg:border-t-0 lg:border-l border-[#DEDAD0]/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-3`}
           >
             <div className="relative">
               <button
@@ -3642,7 +3642,7 @@ export function App() {
                 onClick={handleToggleRightPanel}
                 title="Ocultar panel derecho (Ctrl+J)"
                 aria-label="Ocultar panel derecho"
-                className="hidden lg:inline-flex absolute right-0 -top-0.5 p-0.5 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/80 transition-colors"
+                className="hidden lg:inline-flex absolute right-0 -top-0.5 p-0.5 rounded text-[#8A8C92] hover:text-[#2A2D35] hover:bg-[#E4E0D5]/80 transition-colors"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -3651,28 +3651,28 @@ export function App() {
             </div>
 
             {/* 3D Reconstruction Studio (On-Demand to keep startup fast) */}
-            <section className="space-y-3 pt-2 border-t border-slate-800/80">
+            <section className="space-y-3 pt-2 border-t border-[#DEDAD0]/80">
               <div className="flex items-center justify-between gap-1.5">
-                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#9A6A1E] flex items-center gap-1.5">
                   <Box className="w-3.5 h-3.5" />
                   Estudio 3D (WebGL2)
                 </h2>
                 {enabled3D && (
-                  <span className="font-mono text-[10.5px] text-slate-500">
+                  <span className="font-mono text-[12.5px] text-[#8A8C92]">
                     {settings3D.autoSpin ? 'Girando' : 'Activo'}
                   </span>
                 )}
               </div>
 
               {!enabled3D ? (
-                <div className="p-3 rounded-md bg-[#07090D] border border-slate-800/90 space-y-2.5">
-                  <p className="text-xs text-slate-400 leading-relaxed">
+                <div className="p-3 rounded-md bg-[#F1F0EA] border border-[#DEDAD0]/90 space-y-2.5">
+                  <p className="text-sm text-[#6A6E78] leading-relaxed">
                     Motor 3D en reposo para acelerar la carga. Actívalo cuando necesites volumen WebGL2 o tijera 3D.
                   </p>
                   <button
                     type="button"
                     onClick={() => handleEnable3D('quad')}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition-colors"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#A9662A] hover:bg-[#B8763A] text-[#F7F4EC] text-sm font-semibold transition-colors"
                   >
                     <Box className="w-3.5 h-3.5" />
                     Activar motor 3D
@@ -3683,7 +3683,7 @@ export function App() {
 
             {/* 3D Rendering Mode */}
             <div>
-              <div className="text-[11px] text-slate-400 mb-1">Modo de reconstrucción</div>
+              <div className="text-[13px] text-[#6A6E78] mb-1">Modo de reconstrucción</div>
               <div className="grid grid-cols-3 gap-1">
                 {(
                   [
@@ -3699,10 +3699,10 @@ export function App() {
                     key={m.id}
                     type="button"
                     onClick={() => setSettings3D((s) => ({ ...s, renderMode: m.id }))}
-                    className={`px-1.5 py-1.5 rounded text-[11px] font-medium border transition-colors ${
+                    className={`px-1.5 py-1.5 rounded text-[13px] font-medium border transition-colors ${
                       settings3D.renderMode === m.id
-                        ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
-                        : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                        ? 'bg-[#A9662A]/15 border-[#A9662A]/60 text-[#8A5A12]'
+                        : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
                     }`}
                   >
                     {m.label}
@@ -3713,17 +3713,17 @@ export function App() {
 
             {/* 3D Transfer Function LUT Presets */}
             <div>
-              <div className="text-[11px] text-slate-400 mb-1">Función de transferencia (Tejidos)</div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="text-[13px] text-[#6A6E78] mb-1">Función de transferencia (Tejidos)</div>
+              <div className="grid grid-cols-2 gap-1">
                 {TRANSFER_PRESETS_3D.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => handle3DPreset(p.id)}
-                    className={`px-1.5 py-1.5 rounded text-[11px] font-medium border truncate transition-colors ${
+                    className={`px-1.5 py-1.5 rounded text-[13px] font-medium leading-tight text-center border whitespace-normal break-words transition-colors ${
                       settings3D.preset === p.id
-                        ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
-                        : 'bg-[#141923] border-slate-800 text-slate-400 hover:text-slate-200'
+                        ? 'bg-[#A9662A]/15 border-[#A9662A]/60 text-[#8A5A12]'
+                        : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
                     }`}
                   >
                     {p.label}
@@ -3735,9 +3735,9 @@ export function App() {
             {/* 3D Sliders */}
             <div className="space-y-2">
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Umbral / Centro 3D</span>
-                  <span className="font-mono text-amber-400">{settings3D.thresholdHU} HU</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Umbral / Centro 3D</span>
+                  <span className="font-mono text-[#9A6A1E]">{settings3D.thresholdHU} HU</span>
                 </div>
                 <input
                   type="range"
@@ -3751,9 +3751,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Contraste 3D (Ventana)</span>
-                  <span className="font-mono text-amber-400">{settings3D.contrastScale.toFixed(2)}×</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Contraste 3D (Ventana)</span>
+                  <span className="font-mono text-[#9A6A1E]">{settings3D.contrastScale.toFixed(2)}×</span>
                 </div>
                 <input
                   type="range"
@@ -3767,9 +3767,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Realce de bordes / órganos</span>
-                  <span className="font-mono text-amber-400">{Math.round(settings3D.edgeBoost * 100)}%</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Realce de bordes / órganos</span>
+                  <span className="font-mono text-[#9A6A1E]">{Math.round(settings3D.edgeBoost * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -3783,9 +3783,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Opacidad volumétrica</span>
-                  <span className="font-mono text-amber-400">{Math.round(settings3D.opacity * 100)}%</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Opacidad volumétrica</span>
+                  <span className="font-mono text-[#9A6A1E]">{Math.round(settings3D.opacity * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -3799,9 +3799,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Sombreado Phong 3D</span>
-                  <span className="font-mono text-amber-400">{Math.round(settings3D.shading * 100)}%</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Sombreado Phong 3D</span>
+                  <span className="font-mono text-[#9A6A1E]">{Math.round(settings3D.shading * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -3815,9 +3815,9 @@ export function App() {
                 />
               </div>
               <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-300">Iluminación / Ganancia</span>
-                  <span className="font-mono text-amber-400">{Math.round(settings3D.brightness * 100)}%</span>
+                <div className="flex justify-between text-sm mb-0.5">
+                  <span className="text-[#3A3D45]">Iluminación / Ganancia</span>
+                  <span className="font-mono text-[#9A6A1E]">{Math.round(settings3D.brightness * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -3833,14 +3833,14 @@ export function App() {
             </div>
 
             {/* 3D Options Row */}
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div className="grid grid-cols-2 gap-1.5 text-[13px]">
               <button
                 type="button"
                 onClick={() => setSettings3D((s) => ({ ...s, showCrosshairs: !s.showCrosshairs }))}
                 className={`px-2 py-1.5 rounded border font-medium transition-colors ${
                   settings3D.showCrosshairs
-                    ? 'bg-slate-800 border-slate-600 text-slate-100'
-                    : 'bg-[#141923] border-slate-800 text-slate-400'
+                    ? 'bg-[#E4E0D5] border-[#C4BDAF] text-[#191C24]'
+                    : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78]'
                 }`}
               >
                 Planos MPR 3D
@@ -3850,16 +3850,16 @@ export function App() {
                 onClick={() => setSettings3D((s) => ({ ...s, highQuality: !s.highQuality }))}
                 className={`px-2 py-1.5 rounded border font-medium transition-colors ${
                   settings3D.highQuality
-                    ? 'bg-slate-800 border-slate-600 text-slate-100'
-                    : 'bg-[#141923] border-slate-800 text-slate-400'
+                    ? 'bg-[#E4E0D5] border-[#C4BDAF] text-[#191C24]'
+                    : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78]'
                 }`}
               >
                 Raycasting HD
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="text-slate-400">Fondo 3D</span>
+            <div className="flex items-center justify-between gap-2 text-[13px]">
+              <span className="text-[#6A6E78]">Fondo 3D</span>
               <div className="flex gap-1">
                 {(
                   [
@@ -3874,8 +3874,8 @@ export function App() {
                     onClick={() => setSettings3D((s) => ({ ...s, bgMode: bg.id }))}
                     className={`px-2 py-0.5 rounded border ${
                       settings3D.bgMode === bg.id
-                        ? 'border-amber-500/60 text-amber-300 bg-amber-500/10'
-                        : 'border-slate-800 text-slate-400'
+                        ? 'border-[#A9662A]/60 text-[#8A5A12] bg-[#A9662A]/10'
+                        : 'border-[#DEDAD0] text-[#6A6E78]'
                     }`}
                   >
                     {bg.label}
@@ -3885,23 +3885,23 @@ export function App() {
             </div>
 
             {/* 3D Clipping Box (Sculp / Cut Planes) */}
-            <div className="border-t border-slate-800/80 pt-2">
+            <div className="border-t border-[#DEDAD0]/80 pt-2">
               <div className="flex items-center justify-between">
                 <button
                   type="button"
                   onClick={() => setClipExpanded((v) => !v)}
-                  className="text-[11px] font-semibold text-slate-300 hover:text-amber-300 flex items-center gap-1.5"
+                  className="text-[13px] font-semibold text-[#3A3D45] hover:text-[#8A5A12] flex items-center gap-1.5"
                 >
-                  <Compass className="w-3.5 h-3.5 text-amber-400" />
+                  <Compass className="w-3.5 h-3.5 text-[#9A6A1E]" />
                   Recorte 3D (Clip Box) {clipExpanded ? '▾' : '▸'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSettings3D((s) => ({ ...s, showClipBox: !s.showClipBox }))}
-                  className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                  className={`text-[12px] px-1.5 py-0.5 rounded border ${
                     settings3D.showClipBox
-                      ? 'border-amber-500/60 text-amber-300'
-                      : 'border-slate-800 text-slate-500'
+                      ? 'border-[#A9662A]/60 text-[#8A5A12]'
+                      : 'border-[#DEDAD0] text-[#8A8C92]'
                   }`}
                 >
                   Guía
@@ -3909,13 +3909,13 @@ export function App() {
               </div>
 
               {clipExpanded && (
-                <div className="mt-2 space-y-2.5 text-[11px]">
+                <div className="mt-2 space-y-2.5 text-[13px]">
                   <div className="grid grid-cols-2 gap-1">
                     <button
                       type="button"
                       onClick={() => setClipBox({ xMin: 0, xMax: 1, yMin: 0.28, yMax: 0.92, zMin: 0, zMax: 1 })}
                       title="Recorta la pared abdominal anterior para ver estómago, asas y vísceras"
-                      className="px-1.5 py-1 rounded border border-slate-800 bg-[#141923] hover:border-amber-500/50 text-slate-300 text-[10px]"
+                      className="px-1.5 py-1 rounded border border-[#DEDAD0] bg-[#F6F3EC] hover:border-[#A9662A]/50 text-[#3A3D45] text-[12px]"
                     >
                       Sin pared ant.
                     </button>
@@ -3923,28 +3923,28 @@ export function App() {
                       type="button"
                       onClick={() => setClipBox({ xMin: 0.08, xMax: 0.92, yMin: 0.48, yMax: 0.88, zMin: 0, zMax: 1 })}
                       title="Expone riñones, aorta y vena cava retroperitoneales"
-                      className="px-1.5 py-1 rounded border border-slate-800 bg-[#141923] hover:border-amber-500/50 text-slate-300 text-[10px]"
+                      className="px-1.5 py-1 rounded border border-[#DEDAD0] bg-[#F6F3EC] hover:border-[#A9662A]/50 text-[#3A3D45] text-[12px]"
                     >
                       Retroperitoneo
                     </button>
                     <button
                       type="button"
                       onClick={() => setClipBox({ xMin: 0.45, xMax: 1, yMin: 0, yMax: 1, zMin: 0, zMax: 1 })}
-                      className="px-1.5 py-1 rounded border border-slate-800 bg-[#141923] hover:border-amber-500/50 text-slate-300 text-[10px]"
+                      className="px-1.5 py-1 rounded border border-[#DEDAD0] bg-[#F6F3EC] hover:border-[#A9662A]/50 text-[#3A3D45] text-[12px]"
                     >
                       Corte sagital
                     </button>
                     <button
                       type="button"
                       onClick={() => setClipBox(DEFAULT_CLIP_BOX)}
-                      className="px-1.5 py-1 rounded border border-slate-800 bg-[#141923] hover:border-amber-500/50 text-slate-300 text-[10px]"
+                      className="px-1.5 py-1 rounded border border-[#DEDAD0] bg-[#F6F3EC] hover:border-[#A9662A]/50 text-[#3A3D45] text-[12px]"
                     >
                       Volumen completo
                     </button>
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex justify-between text-slate-400">
+                    <div className="flex justify-between text-[#6A6E78]">
                       <span>Eje X (R → L)</span>
                       <span className="font-mono">
                         {Math.round(clipBox.xMin * 100)}% – {Math.round(clipBox.xMax * 100)}%
@@ -3977,7 +3977,7 @@ export function App() {
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex justify-between text-slate-400">
+                    <div className="flex justify-between text-[#6A6E78]">
                       <span>Eje Y (A → P)</span>
                       <span className="font-mono">
                         {Math.round(clipBox.yMin * 100)}% – {Math.round(clipBox.yMax * 100)}%
@@ -4010,7 +4010,7 @@ export function App() {
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex justify-between text-slate-400">
+                    <div className="flex justify-between text-[#6A6E78]">
                       <span>Eje Z (F → H)</span>
                       <span className="font-mono">
                         {Math.round(clipBox.zMin * 100)}% – {Math.round(clipBox.zMax * 100)}%
@@ -4082,16 +4082,16 @@ export function App() {
           />
 
           {/* Clinical Measurements & ROIs */}
-          <section className="space-y-2 pt-2 border-t border-slate-800/80">
+          <section className="space-y-2 pt-2 border-t border-[#DEDAD0]/80">
             <div className="flex items-center justify-between">
-              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wider text-[#6A6E78]">
                 Mediciones y ROI ({totalAnnotations})
               </h2>
               {totalAnnotations > 0 && (
                 <button
                   type="button"
                   onClick={handleClearAllAnnotations}
-                  className="text-[11px] text-rose-400 hover:text-rose-300 inline-flex items-center gap-1"
+                  className="text-[13px] text-[#B44343] hover:text-[#A33A3A] inline-flex items-center gap-1"
                 >
                   <Trash2 className="w-3 h-3" />
                   Limpiar
@@ -4100,7 +4100,7 @@ export function App() {
             </div>
 
             {totalAnnotations === 0 ? (
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-sm text-[#8A8C92] leading-relaxed">
                 Selecciona Regla, Ángulo, ROI o Sonda HU en la barra superior para medir sobre cualquier vista 2D.
               </p>
             ) : (
@@ -4108,16 +4108,16 @@ export function App() {
                 {lengths.map((m) => (
                   <div
                     key={`l-${m.id}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-slate-300 truncate">
+                    <span className="text-[#3A3D45] truncate">
                       L{m.id} · {m.view} #{m.slice + 1}
                     </span>
-                    <span className="font-mono text-amber-300 font-semibold">{m.mm.toFixed(1)} mm</span>
+                    <span className="font-mono text-[#8A5A12] font-semibold">{m.mm.toFixed(1)} mm</span>
                     <button
                       type="button"
                       onClick={() => setLengths((prev) => prev.filter((x) => x.id !== m.id))}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-[#8A8C92] hover:text-[#B44343]"
                     >
                       ×
                     </button>
@@ -4127,16 +4127,16 @@ export function App() {
                 {angles.map((a) => (
                   <div
                     key={`a-${a.id}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-slate-300 truncate">
+                    <span className="text-[#3A3D45] truncate">
                       A{a.id} · {a.view} #{a.slice + 1}
                     </span>
-                    <span className="font-mono text-sky-300 font-semibold">{a.deg.toFixed(1)}°</span>
+                    <span className="font-mono text-[#2A6A8A] font-semibold">{a.deg.toFixed(1)}°</span>
                     <button
                       type="button"
                       onClick={() => setAngles((prev) => prev.filter((x) => x.id !== a.id))}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-[#8A8C92] hover:text-[#B44343]"
                     >
                       ×
                     </button>
@@ -4148,10 +4148,10 @@ export function App() {
                   return (
                     <div
                       key={`r-${r.id}`}
-                      className="px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs space-y-0.5"
+                      className="px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm space-y-0.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-emerald-300 font-medium truncate">
+                        <span className="text-[#0F7A5A] font-medium truncate">
                           ROI{r.id} ({r.shape}) · {r.view} #{r.slice + 1}
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -4161,7 +4161,7 @@ export function App() {
                               onClick={() =>
                                 setExpandedRoiIds((prev) => ({ ...prev, [r.id]: !prev[r.id] }))
                               }
-                              className="text-[10px] font-mono text-slate-400 hover:text-emerald-300"
+                              className="text-[12px] font-mono text-[#6A6E78] hover:text-[#0F7A5A]"
                             >
                               {isHistOpen ? 'Ocultar' : 'Hist.'}
                             </button>
@@ -4169,16 +4169,16 @@ export function App() {
                           <button
                             type="button"
                             onClick={() => setRois((prev) => prev.filter((x) => x.id !== r.id))}
-                            className="text-slate-500 hover:text-rose-400"
+                            className="text-[#8A8C92] hover:text-[#B44343]"
                           >
                             ×
                           </button>
                         </div>
                       </div>
-                      <div className="font-mono text-[11px] text-slate-300">
+                      <div className="font-mono text-[13px] text-[#3A3D45]">
                         μ {r.mean.toFixed(1)} ± {r.stdDev.toFixed(1)} HU · {r.areaMm.toFixed(1)} mm²
                       </div>
-                      <div className="font-mono text-[10px] text-slate-500">
+                      <div className="font-mono text-[12px] text-[#8A8C92]">
                         Perím {r.perimeterMm.toFixed(1)} mm · {r.min.toFixed(0)}/{r.max.toFixed(0)} HU · {r.count} px
                       </div>
                       {isHistOpen && r.histogram && (
@@ -4191,16 +4191,16 @@ export function App() {
                 {probes.map((p) => (
                   <div
                     key={`p-${p.id}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-slate-300 truncate">
+                    <span className="text-[#3A3D45] truncate">
                       Sonda{p.id} · {p.view} #{p.slice + 1}
                     </span>
-                    <span className="font-mono text-violet-300 font-semibold">{Math.round(p.hu)} HU</span>
+                    <span className="font-mono text-[#5B4A9A] font-semibold">{Math.round(p.hu)} HU</span>
                     <button
                       type="button"
                       onClick={() => setProbes((prev) => prev.filter((x) => x.id !== p.id))}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-[#8A8C92] hover:text-[#B44343]"
                     >
                       ×
                     </button>
@@ -4210,9 +4210,9 @@ export function App() {
                 {textAnnotations.map((t) => (
                   <div
                     key={`t-${t.id}`}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#141923] border border-slate-800 text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-amber-200 truncate">
+                    <span className="text-[#8A5A12] truncate">
                       N{t.id} · {t.label} ({t.view} #{t.slice + 1})
                     </span>
                     <button
@@ -4220,7 +4220,7 @@ export function App() {
                       onClick={() =>
                         setTextAnnotations((prev) => prev.filter((x) => x.id !== t.id))
                       }
-                      className="text-slate-500 hover:text-rose-400 shrink-0"
+                      className="text-[#8A8C92] hover:text-[#B44343] shrink-0"
                     >
                       ×
                     </button>
@@ -4239,7 +4239,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-md bg-[#141923] border border-slate-700 text-xs text-slate-100 shadow-xl pointer-events-none"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-md bg-[#F6F3EC] border border-[#D2CCBE] text-sm text-[#191C24] shadow-xl pointer-events-none"
         >
           {toast}
         </div>

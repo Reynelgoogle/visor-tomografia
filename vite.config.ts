@@ -27,6 +27,10 @@ export default defineConfig(({ command }) => ({
   server: {
     host: '0.0.0.0',
     port: 3000,
+    // Tauri carga siempre http://localhost:3000 (devUrl). Sin strictPort,
+    // Vite arranca en 3001 si 3000 está ocupado y la ventana nativa queda
+    // apuntando a un servidor viejo o a un puerto vacío.
+    strictPort: true,
     allowedHosts: true
   },
   build: {
