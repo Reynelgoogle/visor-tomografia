@@ -820,3 +820,145 @@ export async function recordSliceCineWebM(params: {
   stream.getTracks().forEach((t) => t.stop());
   return stopPromise;
 }
+
+/* ======================== Codec Probe (MP4 / WebM) ======================== */
+
+export function detectBestVideoFormat(): { mimeType: string; ext: 'mp4' | 'webm'; label: string } | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm'; label: string }> = [
+    { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4', label: 'MP4 (H.264)' },
+    { mimeType: 'video/mp4', ext: 'mp4', label: 'MP4' },
+    { mimeType: 'video/webm;codecs=vp9', ext: 'webm', label: 'WebM (VP9)' },
+    { mimeType: 'video/webm;codecs=vp8', ext: 'webm', label: 'WebM (VP8)' },
+    { mimeType: 'video/webm', ext: 'webm', label: 'WebM' }
+  ];
+  return candidates.find((c) => MediaRecorder.isTypeSupported(c.mimeType)) ?? null;
+}
+
+/* ======================== Tabular CSV & Full JSON Exports ======================== */
+
+function escCsv(val: string | number): string {
+  const s = String(val).replace(/\r?\n/g, ' ');
+  return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function exportMeasurementsCsv(params: {
+  lengths: LengthMeasurement[];
+  angles: AngleMeasurement[];
+  rois: RoiMeasurement[];
+  probes: HuProbe[];
+  segments: SegmentItem[];
+  measurements3D?: Array<{ id: string; kind: string; label: string; value: number; unit: string }>;
+}): string {
+  const rows = ['type,id,view,slice,label,value,unit,extra'];
+  params.lengths.forEach((l, i) =>
+    rows.push(
+      ['LENGTH', `L${i + 1}`, l.view, l.slice + 1, l.label || '', l.mm.toFixed(2), 'mm', '']
+        .map(escCsv)
+        .join(',')
+    )
+  );
+  params.angles.forEach((a, i) =>
+    rows.push(
+      ['ANGLE', `A${i + 1}`, a.view, a.slice + 1, a.label || '', a.deg.toFixed(1), 'deg', '']
+        .map(escCsv)
+        .join(',')
+    )
+  );
+  params.rois.forEach((r, i) =>
+    rows.push(
+      [
+        'ROI',
+        `R${i + 1}`,
+        r.view,
+        r.slice + 1,
+        r.label || r.shape,
+        r.mean.toFixed(1),
+        'HU',
+        `sd=${r.stdDev.toFixed(1)};min=${r.min.toFixed(0)};max=${r.max.toFixed(0)};areaMm2=${r.areaMm.toFixed(1)};n=${r.count}`
+      ]
+        .map(escCsv)
+        .join(',')
+    )
+  );
+  params.probes.forEach((p, i) =>
+    rows.push(
+      ['PROBE', `P${i + 1}`, p.view, p.slice + 1, p.label || '', p.hu.toFixed(1), 'HU', `xyz=${p.x};${p.y};${p.z}`]
+        .map(escCsv)
+        .join(',')
+    )
+  );
+  params.measurements3D?.forEach((m, i) =>
+    rows.push(['3D_' + m.kind.toUpperCase(), `M3D${i + 1}`, '3d', '', m.label, m.value.toFixed(2), m.unit, ''].map(escCsv).join(','))
+  );
+  params.segments.forEach((s) =>
+    rows.push(
+      [
+        'SEGMENT',
+        `S${s.id}`,
+        '3d',
+        '',
+        s.name,
+        s.volumeMl.toFixed(3),
+        'mL',
+        `meanHU=${s.meanHU.toFixed(1)};voxels=${s.voxelCount};method=${s.method || 'region-grow'}`
+      ]
+        .map(escCsv)
+        .join(',')
+    )
+  );
+  return rows.join('\n');
+}
+
+export function exportStudyQuantJson(params: {
+  volume: VolumeData;
+  anonymize: boolean;
+  lengths: LengthMeasurement[];
+  angles: AngleMeasurement[];
+  rois: RoiMeasurement[];
+  probes: HuProbe[];
+  textAnnotations: TextAnnotation[];
+  segments: SegmentItem[];
+  urology: UrologyCaseData;
+  comparisonDeltas: ComparisonDeltaEntry[];
+  measurements3D?: unknown[];
+  reportDraft?: unknown;
+}): string {
+  const safeMeta = getDisplayMeta(params.volume.meta, params.anonymize);
+  return JSON.stringify(
+    {
+      schema: 'visor-tomo-export-v2',
+      exportedAt: new Date().toISOString(),
+      anonymized: params.anonymize,
+      disclaimer:
+        'Herramienta de apoyo técnico no certificada como dispositivo médico diagnóstico. Validar en estación clínica oficial.',
+      study: {
+        patient: safeMeta.patient,
+        patientId: safeMeta.patientId,
+        study: safeMeta.study,
+        studyDate: safeMeta.studyDate,
+        series: safeMeta.series,
+        modality: safeMeta.modality,
+        studyInstanceUid: safeMeta.studyInstanceUid,
+        seriesInstanceUid: safeMeta.seriesInstanceUid,
+        dimensions: [params.volume.nx, params.volume.ny, params.volume.nz],
+        spacingMm: [params.volume.spx, params.volume.spy, params.volume.spz]
+      },
+      measurements: {
+        lengths: params.lengths,
+        angles: params.angles,
+        rois: params.rois,
+        probes: params.probes,
+        textAnnotations: params.textAnnotations,
+        measurements3D: params.measurements3D ?? []
+      },
+      segments: params.segments,
+      urology: params.urology,
+      comparisonDeltas: params.comparisonDeltas,
+      reportDraft: params.reportDraft ?? null
+    },
+    null,
+    2
+  );
+}
+

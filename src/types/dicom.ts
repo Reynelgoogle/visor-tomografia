@@ -47,7 +47,7 @@ export interface SegmentItem {
 }
 
 export type MprProjectionMode = 'thin' | 'mip' | 'minip' | 'avg';
-export type ColorMapId = 'gray' | 'hot' | 'viridis' | 'cardiac' | 'pet';
+export type ColorMapId = 'gray' | 'hot' | 'viridis' | 'cardiac' | 'pet' | 'cividis' | 'inferno';
 
 export type RenderMode3D = 'vr' | 'mip' | 'minip' | 'avg' | 'drr' | 'surface';
 export type TransferPreset3DId =
@@ -66,6 +66,7 @@ export type LayoutMode =
   | 'threePlusOne'
   | 'mprStrip'
   | 'compare'
+  | 'fusion'
   | 'axial'
   | 'coronal'
   | 'sagital'
@@ -485,3 +486,407 @@ export interface AiAssistPlugin {
   >;
   run: (volume: VolumeData, signal?: AbortSignal) => Promise<AiInferenceFinding[]>;
 }
+
+/* ======= Roadmap A–K Extended Workstation Types ======= */
+
+export type AppLanguage = 'es' | 'en';
+
+export type LocalRole = 'viewer' | 'reporter' | 'admin';
+
+export type AnonymizationProfile = 'standard' | 'strict' | 'research';
+
+export interface SecuritySettings {
+  encryptionEnabled: boolean;
+  autoLockMinutes: number; // 0 = disabled
+  role: LocalRole;
+  anonymizationProfile: AnonymizationProfile;
+  optInErrorLog: boolean;
+  /** PBKDF2 salt (base64) — never stores plaintext password */
+  vaultSaltB64?: string;
+  /** Encrypted known verifier phrase (base64 iv + ciphertext) */
+  vaultVerifierB64?: string;
+  vaultIterations?: number;
+  lastLockedAt?: string;
+  loggedOut?: boolean;
+}
+
+export interface LibraryStudyRecord {
+  studyUid: string;
+  patientName: string;
+  patientId: string;
+  studyDesc: string;
+  studyDate: string;
+  studyTime: string;
+  modalities: string[];
+  seriesCount: number;
+  totalSlices: number;
+  sizeBytes: number;
+  encrypted: boolean;
+  favorite: boolean;
+  tags: string[];
+  thumbnailDataUrl: string;
+  importedAt: string;
+  lastOpenedAt: string;
+  schemaVersion: number;
+}
+
+export interface LibrarySeriesRecord {
+  seriesUid: string;
+  studyUid: string;
+  seriesNumber: number;
+  seriesDesc: string;
+  modality: string;
+  sliceCount: number;
+  rows: number;
+  cols: number;
+  spx: number;
+  spy: number;
+  spz: number;
+  huMin: number;
+  huMax: number;
+  pixelType: 'int16' | 'float32';
+  storageMode: 'idb' | 'opfs';
+  opfsFileName?: string;
+  sizeBytes: number;
+  encrypted: boolean;
+  patientKey: string;
+  patientName: string;
+  patientId: string;
+  studyDesc: string;
+  studyDate: string;
+  studyTime: string;
+  acquisitionTime: string;
+  manufacturer: string;
+  manufacturerModel: string;
+  phaseLabel: string;
+  transferSyntax: string;
+  irregularSpacing: boolean;
+  duplicateCount: number;
+  meta: StudyMeta;
+  geometry?: VolumeGeometry;
+  sopInstanceUids?: string[];
+  tags: DicomTagEntry[];
+  /** Present only when storageMode === 'idb' and not encrypted */
+  ivB64?: string;
+}
+
+export interface SessionSnapshot {
+  version: number;
+  savedAt: string;
+  studyUid: string;
+  studyLabel: string;
+  openSeriesUids: string[];
+  activeSeriesUid: string;
+  compareSeriesUid: string;
+  fusionSeriesUid: string;
+  layout: LayoutMode;
+  ww: number;
+  wl: number;
+  invert: boolean;
+  colormap: ColorMapId;
+  projMode: MprProjectionMode;
+  slabMm: number;
+  pos: { x: number; y: number; z: number };
+  obliqueDeg: number;
+  obliqueTiltDeg: number;
+  transforms2D?: Partial<Record<Plane2D, Viewport2DTransformState>>;
+  camera3D?: Camera3DState;
+  clipBox?: ClipBox;
+  settings3D?: Partial<Settings3D>;
+  fusionTransform?: RegistrationTransform3D;
+  fusionOpacity?: number;
+  fusionMode?: FusionMode;
+  fusionColormap?: ColorMapId;
+  measurements3D?: Measurement3D[];
+  centerlines?: CenterlinePath[];
+}
+
+export interface HangingProtocolRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  builtIn?: boolean;
+  priority: number;
+  modality: string; // '' = any, e.g. 'CT', 'MR', 'PT'
+  studyDescPattern: string; // substring or regex (case-insensitive)
+  minSeriesCount: number;
+  layout: LayoutMode;
+  windowPresetId?: string;
+  ww?: number;
+  wl?: number;
+  colormap: ColorMapId;
+  preset3D?: TransferPreset3DId;
+  showLeftPanel: boolean;
+  showRightPanel: boolean;
+}
+
+export type FusionMode = 'overlay' | 'difference' | 'side-by-side' | 'flicker';
+
+export interface RegistrationTransform3D {
+  txMm: number;
+  tyMm: number;
+  tzMm: number;
+  rxDeg: number;
+  ryDeg: number;
+  rzDeg: number;
+  /** Manual uniform scale factor (1.0 for strict rigid transform) */
+  scale: number;
+  mode: 'identity' | 'auto-lps' | 'auto-intensity' | 'auto-landmarks' | 'manual';
+  updatedAt: string;
+  metrics?: {
+    ncc: number;
+    mae: number;
+    overlapPct: number;
+    iterations: number;
+    elapsedMs: number;
+  };
+}
+
+export interface LandmarkPair3D {
+  id: string;
+  label: string;
+  fixedVoxel: { x: number; y: number; z: number };
+  movingVoxel: { x: number; y: number; z: number };
+}
+
+export interface CenterlinePoint3D {
+  x: number; // voxel space
+  y: number;
+  z: number;
+  arcLengthMm: number;
+}
+
+export interface CenterlineCrossSection {
+  index: number;
+  arcLengthMm: number;
+  minDiameterMm: number;
+  maxDiameterMm: number;
+  meanDiameterMm: number;
+  areaMm2: number;
+  meanHU: number;
+  maxHU: number;
+  stenosisPct: number;
+}
+
+export interface CenterlinePath {
+  id: string;
+  name: string;
+  seedPoints: Array<{ x: number; y: number; z: number }>;
+  lumenThresholdHU: number;
+  referenceIndex: number;
+  createdAt: string;
+}
+
+export interface Measurement3D {
+  id: string;
+  kind: 'distance3d' | 'angle3d';
+  label: string;
+  points: Array<{ x: number; y: number; z: number }>;
+  value: number; // mm or deg
+  unit: 'mm' | 'deg';
+  createdAt: string;
+}
+
+export type StructuredReportTemplateId =
+  | 'general'
+  | 'thorax'
+  | 'abdomen'
+  | 'uro_stone'
+  | 'renal_mass'
+  | 'trauma'
+  | 'oncology'
+  | 'angio_ct'
+  | 'followup'
+  | string;
+
+export interface StructuredReportTemplate {
+  id: StructuredReportTemplateId;
+  label: string;
+  defaultTitle: string;
+  technique: string;
+  comparison: string;
+  findings: string;
+  impression: string;
+  recommendations: string;
+  isCustom?: boolean;
+}
+
+export interface StructuredReportDraft {
+  seriesUid: string;
+  templateId: StructuredReportTemplateId;
+  title: string;
+  technique: string;
+  comparison: string;
+  findings: string;
+  impression: string;
+  recommendations: string;
+  signerName: string;
+  signerRole: string;
+  signedAt: string;
+  updatedAt: string;
+  insertedMeasureKeys: string[];
+}
+
+export type DicomExportKind = 'seg' | 'sr' | 'rtstruct' | 'gsps' | 'sc';
+
+export interface DicomDirEntry {
+  recordType: 'PATIENT' | 'STUDY' | 'SERIES' | 'IMAGE' | 'OTHER';
+  patientName?: string;
+  patientId?: string;
+  studyUid?: string;
+  studyDesc?: string;
+  studyDate?: string;
+  seriesUid?: string;
+  seriesDesc?: string;
+  modality?: string;
+  sopInstanceUid?: string;
+  referencedFileId?: string; // normalized forward-slash path
+  instanceNumber?: number;
+}
+
+export interface PacsDimseServerConfig {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  calledAeTitle: string;
+  callingAeTitle: string;
+  localMovePort: number;
+  tlsEnabled: boolean;
+  timeoutSec: number;
+}
+
+export interface WorklistItem {
+  id: string;
+  patientName: string;
+  patientId: string;
+  accessionNumber: string;
+  modality: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  procedureDescription: string;
+  stationAeTitle: string;
+  referringPhysician: string;
+  studyInstanceUid?: string;
+  status?: string;
+}
+
+export interface ImportQueueItem {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  status: 'queued' | 'parsing' | 'done' | 'duplicate' | 'skipped' | 'error' | 'cancelled';
+  message?: string;
+}
+
+export interface PerfMetricEntry {
+  kind:
+    | 'parseMs'
+    | 'reconstructMs'
+    | 'firstImageMs'
+    | 'sliceChangeMs'
+    | 'rotate3DMs'
+    | 'segmentMs'
+    | 'registerMs'
+    | 'exportMs'
+    | 'aiQuantMs';
+  ms: number;
+  timestamp: string;
+  note?: string;
+}
+
+export type ShortcutActionId =
+  | 'openFiles'
+  | 'openLibrary'
+  | 'commandPalette'
+  | 'toggleLeftPanel'
+  | 'toggleRightPanel'
+  | 'togglePanelsBoth'
+  | 'toolExplore'
+  | 'toolWindow'
+  | 'toolMeasure'
+  | 'toolAngle'
+  | 'toolRoi'
+  | 'toolProbe'
+  | 'toolPan'
+  | 'toolZoom'
+  | 'copyAnnotation'
+  | 'pasteAnnotation'
+  | 'lockSession'
+  | 'exportReport'
+  | 'openFusion'
+  | 'openAdvanced3D';
+
+export type ShortcutMap = Record<ShortcutActionId, string>;
+
+export interface AgatstonLesion {
+  id: string;
+  voxelCount: number;
+  areaMm2: number;
+  volumeMm3: number;
+  maxHU: number;
+  meanHU: number;
+  weight: 1 | 2 | 3 | 4;
+  agatstonScore: number;
+  centroidVoxel: { x: number; y: number; z: number };
+}
+
+export interface AgatstonSummary {
+  thresholdHU: number;
+  minAreaMm2: number;
+  totalAgatston: number;
+  totalVolumeMm3: number;
+  lesionCount: number;
+  lesions: AgatstonLesion[];
+  elapsedMs: number;
+  disclaimer: string;
+}
+
+export interface AiRadiomicsResult {
+  targetName: string;
+  voxelCount: number;
+  volumeMl: number;
+  meanHU: number;
+  stdDevHU: number;
+  minHU: number;
+  maxHU: number;
+  medianHU: number;
+  p10HU: number;
+  p25HU: number;
+  p75HU: number;
+  p90HU: number;
+  iqrHU: number;
+  skewness: number;
+  kurtosis: number;
+  entropyBits: number;
+  energy: number;
+  histogramBins: number[];
+  elapsedMs: number;
+  disclaimer: string;
+}
+
+export interface AiQuantPluginV1 {
+  apiVersion: '1.0';
+  id: string;
+  name: string;
+  version: string;
+  kind: 'deterministic-local' | 'external-http';
+  regulatoryStatus: 'research-only' | 'non-diagnostic-aid';
+  description: string;
+  defaultEnabled: false;
+  requiresConsent?: boolean;
+  run: (ctx: {
+    volume: VolumeData;
+    maskData?: Uint8Array;
+    segmentId?: number;
+    segmentName?: string;
+    thresholdHU?: number;
+    signal?: AbortSignal;
+    onProgress?: (pct: number, msg: string) => void;
+  }) => Promise<{
+    findings: AiInferenceFinding[];
+    summaryText: string;
+    metrics?: Record<string, number | string>;
+  }>;
+}
+

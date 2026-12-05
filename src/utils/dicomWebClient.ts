@@ -111,10 +111,102 @@ function readTagInt(obj: Record<string, DicomJsonElement>, tag: string): number 
   return Number.isFinite(n) ? n : 0;
 }
 
+export interface DicomWebRequestOptions {
+  timeoutMs?: number;
+  retries?: number;
+  signal?: AbortSignal;
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  opts?: DicomWebRequestOptions
+): Promise<Response> {
+  const timeoutMs = Math.max(2000, Math.min(120_000, opts?.timeoutMs ?? 20_000));
+  const retries = Math.max(0, Math.min(3, opts?.retries ?? 1));
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = new AbortController();
+    const onExtAbort = () => ctrl.abort();
+    opts?.signal?.addEventListener('abort', onExtAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: ctrl.signal });
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener('abort', onExtAbort);
+      if (res.status >= 500 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * Math.pow(2, attempt)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener('abort', onExtAbort);
+      lastError = err;
+      if (opts?.signal?.aborted) throw new Error('Solicitud cancelada por el usuario.');
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * Math.pow(2, attempt)));
+        continue;
+      }
+    }
+  }
+  throw new Error(
+    lastError instanceof Error && lastError.name === 'AbortError'
+      ? `Tiempo de espera agotado (${Math.round(timeoutMs / 1000)} s). Verifica red o CORS del servidor DICOMweb.`
+      : lastError instanceof Error
+        ? lastError.message
+        : 'Error de red al conectar con el servidor DICOMweb.'
+  );
+}
+
+export async function testDicomWebConnection(
+  server: DicomWebServerConfig,
+  opts?: DicomWebRequestOptions
+): Promise<{ ok: boolean; latencyMs: number; status: number; message: string }> {
+  const check = validateDicomWebUrl(server.baseUrl);
+  if (!check.ok) return { ok: false, latencyMs: 0, status: 0, message: check.error };
+  const t0 = performance.now();
+  try {
+    const url = `${joinUrl(check.url, server.qidoPath, 'studies')}?limit=1`;
+    const res = await fetchWithRetry(
+      url,
+      { method: 'GET', headers: buildHeaders(server, 'application/dicom+json, application/json') },
+      { timeoutMs: opts?.timeoutMs ?? 8000, retries: 0, signal: opts?.signal }
+    );
+    const latencyMs = Math.round(performance.now() - t0);
+    if (res.ok || res.status === 204) {
+      return { ok: true, latencyMs, status: res.status, message: `Conexión QIDO-RS OK (${latencyMs} ms)` };
+    }
+    return {
+      ok: false,
+      latencyMs,
+      status: res.status,
+      message: `El servidor respondió HTTP ${res.status} (${res.statusText || 'revisa credenciales o ruta QIDO'}).`
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      latencyMs: Math.round(performance.now() - t0),
+      status: 0,
+      message: e instanceof Error ? e.message : 'Error de conexión.'
+    };
+  }
+}
+
 export async function searchQidoStudies(
   server: DicomWebServerConfig,
-  filters: { patientName?: string; patientId?: string; modality?: string; limit?: number },
-  signal?: AbortSignal
+  filters: {
+    patientName?: string;
+    patientId?: string;
+    modality?: string;
+    studyDate?: string;
+    accessionNumber?: string;
+    studyInstanceUid?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+  reqOpts?: Omit<DicomWebRequestOptions, 'signal'>
 ): Promise<QidoStudyResult[]> {
   const check = validateDicomWebUrl(server.baseUrl);
   if (!check.ok) throw new Error(check.error);
@@ -123,6 +215,9 @@ export async function searchQidoStudies(
   if (filters.patientName?.trim()) params.set('PatientName', `*${filters.patientName.trim()}*`);
   if (filters.patientId?.trim()) params.set('PatientID', filters.patientId.trim());
   if (filters.modality?.trim()) params.set('ModalitiesInStudy', filters.modality.trim().toUpperCase());
+  if (filters.studyDate?.trim()) params.set('StudyDate', filters.studyDate.trim().replace(/-/g, ''));
+  if (filters.accessionNumber?.trim()) params.set('AccessionNumber', filters.accessionNumber.trim());
+  if (filters.studyInstanceUid?.trim()) params.set('StudyInstanceUID', filters.studyInstanceUid.trim());
   params.set('limit', String(filters.limit ?? 25));
   params.append('includefield', '00081030');
   params.append('includefield', '00080061');
@@ -130,11 +225,14 @@ export async function searchQidoStudies(
   params.append('includefield', '00201208');
 
   const url = `${joinUrl(check.url, server.qidoPath, 'studies')}?${params.toString()}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: buildHeaders(server, 'application/dicom+json, application/json'),
-    signal
-  });
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: 'GET',
+      headers: buildHeaders(server, 'application/dicom+json, application/json')
+    },
+    { ...reqOpts, signal }
+  );
 
   if (res.status === 204) return [];
   if (!res.ok) {
@@ -152,6 +250,63 @@ export async function searchQidoStudies(
     modalities: readTagText(item, '00080061') || '—',
     numberOfSeries: readTagInt(item, '00201206'),
     numberOfInstances: readTagInt(item, '00201208')
+  }));
+}
+
+/**
+ * Queries DICOMweb UPS-RS workitems (`/workitems`) as a web-compatible Worklist (MWL) channel.
+ */
+export async function searchDicomWebWorklist(
+  server: DicomWebServerConfig,
+  filters: { patientName?: string; modality?: string; scheduledDate?: string },
+  signal?: AbortSignal
+): Promise<
+  Array<{
+    id: string;
+    patientName: string;
+    patientId: string;
+    accessionNumber: string;
+    modality: string;
+    scheduledDate: string;
+    scheduledTime: string;
+    procedureDescription: string;
+    stationAeTitle: string;
+    referringPhysician: string;
+    studyInstanceUid?: string;
+    status?: string;
+  }>
+> {
+  const check = validateDicomWebUrl(server.baseUrl);
+  if (!check.ok) throw new Error(check.error);
+  const params = new URLSearchParams();
+  if (filters.patientName?.trim()) params.set('PatientName', `*${filters.patientName.trim()}*`);
+  if (filters.modality?.trim()) params.set('00080060', filters.modality.trim().toUpperCase());
+  if (filters.scheduledDate?.trim()) params.set('00404005', filters.scheduledDate.trim().replace(/-/g, ''));
+  const url = `${joinUrl(check.url, server.qidoPath, 'workitems')}?${params.toString()}`;
+  const res = await fetchWithRetry(
+    url,
+    { method: 'GET', headers: buildHeaders(server, 'application/dicom+json, application/json') },
+    { timeoutMs: 12_000, retries: 0, signal }
+  );
+  if (res.status === 204) return [];
+  if (!res.ok) {
+    throw new Error(`UPS-RS Worklist respondió HTTP ${res.status} (verifica que el PACS habilite /workitems).`);
+  }
+  const json = (await res.json()) as Array<Record<string, DicomJsonElement>>;
+  if (!Array.isArray(json)) return [];
+  return json.map((item, idx) => ({
+    id: readTagText(item, '00080018') || `wl-${idx}`,
+    patientName: readTagText(item, '00100010') || 'Sin nombre',
+    patientId: readTagText(item, '00100020') || '—',
+    accessionNumber: readTagText(item, '00080050') || '—',
+    modality: readTagText(item, '00080060') || 'CT',
+    scheduledDate: readTagText(item, '00400002') || readTagText(item, '00404005').slice(0, 8) || '—',
+    scheduledTime: readTagText(item, '00400003') || '',
+    procedureDescription: readTagText(item, '00741204') || readTagText(item, '00321060') || 'Procedimiento programado',
+    stationAeTitle: readTagText(item, '00400001') || '—',
+    referringPhysician: readTagText(item, '00080090') || '—',
+    studyInstanceUid: readTagText(item, '0020000D') || undefined,
+    status: readTagText(item, '00741000') || 'SCHEDULED'
   }));
 }
 

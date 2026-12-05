@@ -4,6 +4,8 @@
 //! (app-ready-ms y window-load-ms) para probar tiempos de carga.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pacs;
+
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -31,7 +33,15 @@ fn save_timing_log(window_load_ms: u64) -> Result<String, String> {
 fn main() {
     let _ = STARTED.set(Instant::now());
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_timing_log])
+        .invoke_handler(tauri::generate_handler![
+            save_timing_log,
+            pacs::pacs_c_echo,
+            pacs::pacs_c_find,
+            pacs::pacs_c_move,
+            pacs::pacs_c_store,
+            pacs::pacs_mwl_find,
+            pacs::pacs_cancel
+        ])
         .run(tauri::generate_context!())
         .expect("error al arrancar el Visor de Tomografía");
 }

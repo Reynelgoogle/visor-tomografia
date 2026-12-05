@@ -10,6 +10,10 @@ import {
   inferStudyPhase
 } from './dicomGeometry';
 import { DICOM_TAG_NAMES, formatDicomTag } from './dicomTags';
+import { maybeInflateDeflatedDicom } from './dicomCodecs';
+import { parseDicomDir, resolveDicomDirFiles } from './dicomDirParser';
+import { recordPerfMetric } from '../utils/perfMonitor';
+import type { ImportQueueItem } from '../types/dicom';
 
 /** Optional pluggable frame decoder hook for external codecs (e.g. OpenJPEG / JPEG-LS WASM). */
 export type ExternalDicomFrameDecoder = (
@@ -74,12 +78,23 @@ export interface DicomLoadProgress {
   message: string;
 }
 
+export interface DicomLoadOptions {
+  /** Called once as soon as the very first valid slice is parsed (progressive preview). */
+  onPreviewSeries?: (preview: LoadedSeries) => void;
+  /** Per-file queue status notifications for import queue UI. */
+  onFileStatus?: (item: ImportQueueItem) => void;
+}
+
 export interface DicomLoadResult {
   series: LoadedSeries[];
   warnings: string[];
   fileCount: number;
   duplicateCount: number;
   aborted: boolean;
+  dicomDirMatched?: number;
+  dicomDirMissing?: number;
+  parseMs?: number;
+  reconstructMs?: number;
 }
 
 function parseMultiFloat(str?: string): number[] {
@@ -403,9 +418,18 @@ async function parseSingleDicomBuffer(
   warnings: string[],
   fileName: string
 ): Promise<{ slices: ParsedFrameSlice[]; duplicates: number }> {
-  const byteArray = new Uint8Array(buffer);
-  if (byteArray.byteLength < 132) {
+  const rawByteArray = new Uint8Array(buffer);
+  if (rawByteArray.byteLength < 132) {
     throw new Error('Archivo demasiado pequeño para ser DICOM');
+  }
+
+  let byteArray: Uint8Array;
+  try {
+    byteArray = await maybeInflateDeflatedDicom(rawByteArray);
+  } catch (err) {
+    throw new Error(
+      `No se pudo descomprimir Transfer Syntax Deflated: ${err instanceof Error ? err.message : 'error'}`
+    );
   }
 
   let dataSet: dicomParser.DataSet;
@@ -691,13 +715,30 @@ async function parseSingleDicomBuffer(
 
       if (frameSopUid) seenSopUids.add(frameSopUid);
 
+      // Classic multi-frame fallback: synthesize per-frame IPP along normal when no Enhanced 5200,9230 IPP exists
+      let frameIpp = ov.ipp ?? baseIpp;
+      if (numFrames > 1 && !ov.ipp && baseIpp.length === 3) {
+        const dz = spacingBetween || baseSliceThickness || 1;
+        const iopForFrame =
+          ov.iop && ov.iop.length === 6 ? ov.iop : baseIop.length === 6 ? baseIop : DEFAULT_IOP;
+        const norm = computeSliceNormal(iopForFrame);
+        frameIpp = [
+          baseIpp[0] + norm[0] * dz * f,
+          baseIpp[1] + norm[1] * dz * f,
+          baseIpp[2] + norm[2] * dz * f
+        ];
+      }
+
       slices.push({
         data,
         sopUid: frameSopUid,
-        ipp: ov.ipp ?? baseIpp,
+        ipp: frameIpp,
         iop: ov.iop ?? baseIop,
         instance: instance !== null ? instance + f : f + 1,
-        sliceLocation,
+        sliceLocation:
+          sliceLocation !== null && numFrames > 1 && !ov.ipp
+            ? sliceLocation + f * (spacingBetween || baseSliceThickness || 1)
+            : sliceLocation,
         pixelSpacing: ps,
         hasPhysicalSpacing: Boolean(ov.pixelSpacing) || hasPhysicalSpacingBase,
         sliceThickness: ov.sliceThickness ?? baseSliceThickness,
@@ -1000,16 +1041,54 @@ function buildSeriesVolume(
 export async function ingestDicomFiles(
   fileList: FileList | File[],
   onProgress?: (p: DicomLoadProgress) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: DicomLoadOptions
 ): Promise<DicomLoadResult> {
-  const inputFiles = Array.from(fileList || []).filter((f) => {
+  const tStart = performance.now();
+  const rawFiles = Array.from(fileList || []);
+  const warnings: string[] = [];
+
+  // Optional real DICOMDIR indexing when included in selected folder/files
+  let dicomDirMatched: number | undefined;
+  let dicomDirMissing: number | undefined;
+  const dicomDirFile = rawFiles.find((f) => f.name.toLowerCase() === 'dicomdir');
+
+  let inputFiles = rawFiles.filter((f) => {
     const lower = f.name.toLowerCase();
     return lower !== 'dicomdir' && !lower.startsWith('.') && !lower.endsWith('.ds_store');
   });
-  const warnings: string[] = [];
+
+  if (dicomDirFile) {
+    try {
+      const ddBuf = await dicomDirFile.arrayBuffer();
+      const parsedDd = parseDicomDir(ddBuf);
+      warnings.push(...parsedDd.warnings);
+      if (parsedDd.imageCount > 0) {
+        const resolved = resolveDicomDirFiles(parsedDd, inputFiles);
+        inputFiles = resolved.orderedFiles;
+        dicomDirMatched = resolved.matchedCount;
+        dicomDirMissing = resolved.missingCount;
+        if (resolved.missingCount > 0) {
+          warnings.push(
+            `DICOMDIR: ${resolved.matchedCount} archivo(s) resuelto(s), ${resolved.missingCount} referenciado(s) no encontrado(s).`
+          );
+        }
+      }
+    } catch {
+      warnings.push('No se pudo leer el índice DICOMDIR; se importarán los archivos directamente.');
+    }
+  }
 
   if (!inputFiles.length) {
-    return { series: [], warnings: ['No se seleccionaron archivos.'], fileCount: 0, duplicateCount: 0, aborted: false };
+    return {
+      series: [],
+      warnings: ['No se seleccionaron archivos DICOM válidos.'],
+      fileCount: 0,
+      duplicateCount: 0,
+      aborted: false,
+      dicomDirMatched,
+      dicomDirMissing
+    };
   }
 
   const seriesMap = new Map<string, ParsedFrameSlice[]>();
@@ -1018,9 +1097,27 @@ export async function ingestDicomFiles(
   const seenSopUids = new Set<string>();
   let totalFilesProcessed = 0;
   let totalDuplicates = 0;
+  let previewEmitted = false;
 
-  const ingestOneBuffer = async (name: string, buffer: ArrayBuffer) => {
+  const emitPreviewIfReady = (frame: ParsedFrameSlice) => {
+    if (previewEmitted || !options?.onPreviewSeries) return;
+    previewEmitted = true;
+    try {
+      const clone: ParsedFrameSlice = { ...frame, data: new Float32Array(frame.data) };
+      const preview = buildSeriesVolume(frame.seriesUid, [clone], 0, []);
+      if (preview) {
+        recordPerfMetric('firstImageMs', performance.now() - tStart, `${preview.cols}x${preview.rows}`);
+        options.onPreviewSeries(preview);
+      }
+    } catch {
+      // Best-effort progressive preview
+    }
+  };
+
+  const ingestOneBuffer = async (name: string, sizeBytes: number, buffer: ArrayBuffer) => {
+    const itemId = `${totalFilesProcessed}-${name}`;
     totalFilesProcessed++;
+    options?.onFileStatus?.({ id: itemId, fileName: name, sizeBytes, status: 'parsing' });
     try {
       const { slices, duplicates } = await parseSingleDicomBuffer(
         buffer,
@@ -1037,19 +1134,41 @@ export async function ingestDicomFiles(
         if (duplicates > 0) {
           seriesDupCounts.set(frame.seriesUid, (seriesDupCounts.get(frame.seriesUid) || 0) + duplicates);
         }
+        emitPreviewIfReady(frame);
       }
+      options?.onFileStatus?.({
+        id: itemId,
+        fileName: name,
+        sizeBytes,
+        status: slices.length === 0 && duplicates > 0 ? 'duplicate' : 'done',
+        message: slices.length > 1 ? `${slices.length} frames` : undefined
+      });
     } catch (err) {
-      // Ignore silent non-DICOM helper files like README/txt/pdf inside CD folders
       const lower = name.toLowerCase();
-      if (!/\.(txt|pdf|html?|xml|json|ini|exe|dll|bat|inf|jpg|jpeg|png|bmp)$/.test(lower)) {
-        warnings.push(`${name}: ${err instanceof Error ? err.message : 'error de parseo'}`);
+      const isHelper = /\.(txt|pdf|html?|xml|json|ini|exe|dll|bat|inf|jpg|jpeg|png|bmp)$/.test(lower);
+      const errMsg = err instanceof Error ? err.message : 'error de parseo';
+      if (!isHelper) {
+        warnings.push(`${name}: ${errMsg}`);
       }
+      options?.onFileStatus?.({
+        id: itemId,
+        fileName: name,
+        sizeBytes,
+        status: isHelper ? 'skipped' : 'error',
+        message: isHelper ? 'Archivo auxiliar omitido' : errMsg
+      });
     }
   };
 
   for (let i = 0; i < inputFiles.length; i++) {
     if (signal?.aborted) {
-      return { series: [], warnings: ['Carga cancelada por el usuario.'], fileCount: totalFilesProcessed, duplicateCount: totalDuplicates, aborted: true };
+      return {
+        series: [],
+        warnings: ['Carga cancelada por el usuario.'],
+        fileCount: totalFilesProcessed,
+        duplicateCount: totalDuplicates,
+        aborted: true
+      };
     }
 
     const file = inputFiles[i];
@@ -1070,7 +1189,13 @@ export async function ingestDicomFiles(
         });
         for (let j = 0; j < entries.length; j++) {
           if (signal?.aborted) {
-            return { series: [], warnings: ['Carga cancelada por el usuario.'], fileCount: totalFilesProcessed, duplicateCount: totalDuplicates, aborted: true };
+            return {
+              series: [],
+              warnings: ['Carga cancelada por el usuario.'],
+              fileCount: totalFilesProcessed,
+              duplicateCount: totalDuplicates,
+              aborted: true
+            };
           }
           if (j % 8 === 0 || j === entries.length - 1) {
             onProgress?.({
@@ -1082,7 +1207,7 @@ export async function ingestDicomFiles(
             await new Promise((r) => setTimeout(r, 0));
           }
           const buf = await entries[j].async('arraybuffer');
-          await ingestOneBuffer(entries[j].name, buf);
+          await ingestOneBuffer(entries[j].name, buf.byteLength, buf);
         }
       } catch (err) {
         warnings.push(
@@ -1101,12 +1226,15 @@ export async function ingestDicomFiles(
       }
       try {
         const buf = await file.arrayBuffer();
-        await ingestOneBuffer(file.name, buf);
+        await ingestOneBuffer(file.name, file.size, buf);
       } catch {
         warnings.push(`${file.name}: no se pudo leer el archivo`);
       }
     }
   }
+
+  const parseMs = Math.round((performance.now() - tStart) * 10) / 10;
+  recordPerfMetric('parseMs', parseMs, `${totalFilesProcessed} archivos`);
 
   if (totalDuplicates > 0) {
     warnings.unshift(`Se omitieron ${totalDuplicates} instancia(s) DICOM duplicada(s) (SOPInstanceUID).`);
@@ -1120,11 +1248,14 @@ export async function ingestDicomFiles(
   });
   await new Promise((r) => setTimeout(r, 0));
 
+  const tRecon = performance.now();
   const seriesList: LoadedSeries[] = [];
   for (const [uid, list] of seriesMap.entries()) {
     const built = buildSeriesVolume(uid, list, seriesDupCounts.get(uid) || 0, warnings);
     if (built) seriesList.push(built);
   }
+  const reconstructMs = Math.round((performance.now() - tRecon) * 10) / 10;
+  recordPerfMetric('reconstructMs', reconstructMs, `${seriesList.length} series`);
 
   seriesList.sort((a, b) => b.sliceCount - a.sliceCount || a.seriesNumber - b.seriesNumber);
 
@@ -1133,6 +1264,10 @@ export async function ingestDicomFiles(
     warnings,
     fileCount: totalFilesProcessed,
     duplicateCount: totalDuplicates,
-    aborted: false
+    aborted: false,
+    dicomDirMatched,
+    dicomDirMissing,
+    parseMs,
+    reconstructMs
   };
 }

@@ -80,7 +80,9 @@ export function mergeWindowPresets(custom: WindowPresetItem[]): WindowPresetItem
 export const COLORMAP_OPTIONS: Array<{ id: ColorMapId; label: string }> = [
   { id: 'gray', label: 'Grises' },
   { id: 'hot', label: 'PET / Hot' },
-  { id: 'viridis', label: 'Viridis' },
+  { id: 'viridis', label: 'Viridis (daltonismo)' },
+  { id: 'cividis', label: 'Cividis (daltonismo)' },
+  { id: 'inferno', label: 'Inferno (alto contraste)' },
   { id: 'cardiac', label: 'Cardio' },
   { id: 'pet', label: 'Espectro' }
 ];
@@ -146,6 +148,20 @@ export function get2DColorLut(id: ColorMapId, invert: boolean): Uint8Array {
       [0.7, 245, 158, 11],
       [0.9, 239, 68, 68],
       [1, 255, 255, 255]
+    ],
+    cividis: [
+      [0, 0, 32, 76],
+      [0.25, 49, 68, 107],
+      [0.5, 124, 123, 120],
+      [0.75, 189, 175, 111],
+      [1, 253, 234, 69]
+    ],
+    inferno: [
+      [0, 0, 0, 4],
+      [0.25, 87, 16, 110],
+      [0.5, 188, 55, 84],
+      [0.75, 249, 142, 9],
+      [1, 252, 255, 164]
     ]
   };
 

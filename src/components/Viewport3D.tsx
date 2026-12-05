@@ -1575,8 +1575,18 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
         <canvas ref={lassoCanvasRef} className="absolute inset-0 w-full h-full block pointer-events-none z-10" />
 
         {(glError || contextLost) && (
-          <div className="absolute inset-0 grid place-items-center bg-[#F3F0E8]/90 p-6 text-center text-sm text-[#3A3D45] z-20">
-            {contextLost ? 'Contexto WebGL2 suspendido. Restaurando…' : glError}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#101318] p-4 text-center z-20">
+            {!contextLost && volume.nx > 0 && volume.ny > 0 && volume.nz > 0 && (
+              <SoftwareMipFallback volume={volume} ww={ww} wl={wl} />
+            )}
+            <div className="max-w-sm rounded-md bg-[#FBFAF6]/95 border border-[#DEDAD0] px-3 py-2 text-xs text-[#3A3D45] shadow-sm">
+              <div className="font-semibold text-[#191C24] mb-0.5">
+                {contextLost
+                  ? 'Contexto WebGL2 suspendido. Restaurando…'
+                  : 'Modo respaldo MIP 2D (sin aceleración WebGL2)'}
+              </div>
+              {!contextLost && <div className="text-[#6A6E78]">{glError}</div>}
+            </div>
           </div>
         )}
 
@@ -1607,4 +1617,59 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   );
 };
 
+const SoftwareMipFallback: React.FC<{ volume: VolumeData; ww: number; wl: number }> = ({
+  volume,
+  ww,
+  wl
+}) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || volume.nx <= 0 || volume.ny <= 0 || volume.nz <= 0) return;
+    const maxDim = 256;
+    const scale = Math.min(1, maxDim / Math.max(volume.nx, volume.ny));
+    const w = Math.max(1, Math.round(volume.nx * scale));
+    const h = Math.max(1, Math.round(volume.ny * scale));
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(w, h);
+    const out = img.data;
+    const minHu = wl - Math.max(1, ww) / 2;
+    const invW = 255 / Math.max(1, ww);
+    const strideZ = volume.nx * volume.ny;
+    const zStep = Math.max(1, Math.floor(volume.nz / 64));
+    const voxels = volume.data;
+    for (let py = 0; py < h; py++) {
+      const sy = Math.min(volume.ny - 1, Math.floor((py / h) * volume.ny));
+      const rowOff = sy * volume.nx;
+      for (let px = 0; px < w; px++) {
+        const sx = Math.min(volume.nx - 1, Math.floor((px / w) * volume.nx));
+        let maxV = -32768;
+        for (let sz = 0; sz < volume.nz; sz += zStep) {
+          const v = voxels[sz * strideZ + rowOff + sx];
+          if (v > maxV) maxV = v;
+        }
+        const g = Math.max(0, Math.min(255, Math.round((maxV - minHu) * invW)));
+        const idx = (py * w + px) * 4;
+        out[idx] = g;
+        out[idx + 1] = g;
+        out[idx + 2] = g;
+        out[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [volume, ww, wl]);
+
+  return (
+    <canvas
+      ref={ref}
+      className="max-w-[70%] max-h-[62%] rounded border border-white/15 shadow-inner object-contain"
+      aria-label="Proyección MIP axial por software"
+    />
+  );
+};
+
 export const Viewport3D = memo(Viewport3DInner);
+

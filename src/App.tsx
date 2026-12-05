@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
+  BookOpen,
   Box,
   Brush,
   ChevronLeft,
@@ -9,8 +10,10 @@ import {
   Compass,
   Contrast,
   Crosshair,
+  Database,
   Eye,
   EyeOff,
+  History,
   Layers,
   Maximize2,
   MessageSquarePlus,
@@ -26,6 +29,7 @@ import {
   Plus,
   Ruler,
   Search,
+  Server,
   ShieldCheck,
   SquareDashed,
   Stethoscope,
@@ -38,40 +42,57 @@ import {
 import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
 import { getDisplayMeta, voxelToPatientLPS } from './dicom/dicomGeometry';
 import { createEmptyVolume } from './dicom/emptyVolume';
+import { Advanced3DModal } from './components/Advanced3DModal';
+import { AiQuantModal } from './components/AiQuantModal';
+import { CommandPaletteModal, type PaletteCommand } from './components/CommandPaletteModal';
 import { CompareView } from './components/CompareView';
 import { DesktopMenuBar, type TopMenuGroup } from './components/DesktopMenuBar';
 import { DicomTagsModal } from './components/DicomTagsModal';
 import { DicomWebModal } from './components/DicomWebModal';
 import { ExportReportModal } from './components/ExportReportModal';
+import { FusionView } from './components/FusionView';
+import { LockScreenOverlay } from './components/LockScreenOverlay';
+import { OnboardingModal } from './components/OnboardingModal';
 import { OptionsModal, type OptionsModalTab } from './components/OptionsModal';
 import { RoiHistogramSpark } from './components/RoiHistogramSpark';
+import { SecurityHubModal, type SecurityHubTab } from './components/SecurityHubModal';
 import { SegmentationPanel } from './components/SegmentationPanel';
 import { StudyBrowserTree } from './components/StudyBrowserTree';
+import { StudyLibraryModal } from './components/StudyLibraryModal';
 import { UrologyModal } from './components/UrologyModal';
 import { Viewport2D } from './components/Viewport2D';
 import { Viewport3D } from './components/Viewport3D';
 import type {
+  AiInferenceFinding,
   AngleMeasurement,
   AnnotationKind,
+  AppLanguage,
   AuditLogEntry,
   Camera3DState,
   CapturedSnapshot,
   ClipBox,
   ColorMapId,
   ComparisonDeltaEntry,
+  FusionMode,
+  HangingProtocolRule,
   HuProbe,
   InterpolationMode,
   LayoutMode,
   LengthMeasurement,
   LoadedSeries,
+  Measurement3D,
   MprProjectionMode,
   Plane2D,
+  RegistrationTransform3D,
   RenderMode3D,
   RoiMeasurement,
   RoiShape,
+  SecuritySettings,
   SegmentItem,
   SegmentPresetId,
+  SessionSnapshot,
   Settings3D,
+  ShortcutMap,
   TextAnnotation,
   Tool3DMode,
   ToolMode,
@@ -128,6 +149,31 @@ import {
   saveSeriesAnnotations,
   saveUrologyCase
 } from './utils/storagePersistence';
+import {
+  clearActiveVaultKey,
+  isVaultUnlocked,
+  loadSecuritySettings,
+  saveSecuritySettings
+} from './utils/securityCrypto';
+import {
+  loadStudyFromLibrary,
+  migrateLegacyLocalStorageAnnotations,
+  saveSeriesToLibrary
+} from './utils/studyLibraryDb';
+import {
+  clearSavedSessionSnapshot,
+  createDebouncedSessionSaver,
+  loadLastSessionSnapshot
+} from './utils/sessionManager';
+import {
+  loadHangingProtocols,
+  loadHangingProtocolsAutoApply,
+  matchHangingProtocol
+} from './utils/hangingProtocols';
+import { createIdentityTransform } from './utils/registrationEngine';
+import { loadAppLanguage, saveAppLanguage, t } from './i18n/translations';
+import { loadShortcuts, matchesShortcut } from './utils/shortcuts';
+import { getVolumeByteSize, volumeMemoryCache } from './utils/volumeLruCache';
 
 const DEFAULT_CLIP_BOX: ClipBox = {
   xMin: 0,
@@ -338,6 +384,41 @@ export function App() {
   const [dicomWebModalOpen, setDicomWebModalOpen] = useState<boolean>(false);
   const [optionsModalOpen, setOptionsModalOpen] = useState<boolean>(false);
   const [optionsTab, setOptionsTab] = useState<OptionsModalTab>('preferences');
+  const [lang, setLang] = useState<AppLanguage>(() => loadAppLanguage());
+  const [highContrast, setHighContrast] = useState<boolean>(false);
+  const [security, setSecurity] = useState<SecuritySettings>(() => loadSecuritySettings());
+  const [locked, setLocked] = useState<boolean>(false);
+  const [lockReason, setLockReason] = useState<'idle' | 'manual' | 'vault'>('manual');
+  const [libraryModalOpen, setLibraryModalOpen] = useState<boolean>(false);
+  const [advanced3DModalOpen, setAdvanced3DModalOpen] = useState<boolean>(false);
+  const [aiQuantModalOpen, setAiQuantModalOpen] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
+  const [securityHubOpen, setSecurityHubOpen] = useState<boolean>(false);
+  const [securityHubTab, setSecurityHubTab] = useState<SecurityHubTab>('security');
+  const [hangingRules, setHangingRules] = useState<HangingProtocolRule[]>(() =>
+    loadHangingProtocols()
+  );
+  const [hpAutoApply, setHpAutoApply] = useState<boolean>(() => loadHangingProtocolsAutoApply());
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
+  const [lastSession, setLastSession] = useState<SessionSnapshot | null>(() =>
+    loadLastSessionSnapshot(loadSecuritySettings())
+  );
+  const [fusionSeriesUid, setFusionSeriesUid] = useState<string>('');
+  const [fusionTransform, setFusionTransform] = useState<RegistrationTransform3D>(() =>
+    createIdentityTransform()
+  );
+  const [fusionOpacity, setFusionOpacity] = useState<number>(0.45);
+  const [fusionMode, setFusionMode] = useState<FusionMode>('overlay');
+  const [fusionColormap, setFusionColormap] = useState<ColorMapId>('hot');
+  const [measurements3D, setMeasurements3D] = useState<Measurement3D[]>([]);
+  const [aiFindings, setAiFindings] = useState<AiInferenceFinding[]>([]);
+  const copiedMeasureRef = useRef<
+    | { kind: 'length'; data: Omit<LengthMeasurement, 'id' | 'slice'> }
+    | { kind: 'roi'; data: Omit<RoiMeasurement, 'id' | 'slice'> }
+    | null
+  >(null);
+  const sessionSaverRef = useRef<ReturnType<typeof createDebouncedSessionSaver> | null>(null);
   const [clipExpanded, setClipExpanded] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -347,6 +428,139 @@ export function App() {
   const recordAudit = useCallback((action: string, detail: string) => {
     setAuditLog(appendAuditLog(action, detail));
   }, []);
+
+  const openSecurityHub = useCallback((tab: SecurityHubTab) => {
+    setSecurityHubTab(tab);
+    setSecurityHubOpen(true);
+  }, []);
+
+  const handleChangeLang = useCallback((nextLang: AppLanguage) => {
+    setLang(nextLang);
+    saveAppLanguage(nextLang);
+  }, []);
+
+  const handleChangeSecurity = useCallback((next: SecuritySettings) => {
+    setSecurity(next);
+    saveSecuritySettings(next);
+    if (next.loggedOut) {
+      setLastSession(null);
+    }
+  }, []);
+
+  const handleLockSession = useCallback(
+    (reason: 'idle' | 'manual' | 'vault' = 'manual') => {
+      if (security.encryptionEnabled) {
+        clearActiveVaultKey();
+      }
+      setLockReason(reason);
+      setLocked(true);
+      setCinePlaying(false);
+      recordAudit('SESSION_LOCK', `Bloqueo (${reason})`);
+    },
+    [security.encryptionEnabled, recordAudit]
+  );
+
+  // One-time silent migration of legacy localStorage annotations into IndexedDB library
+  useEffect(() => {
+    void migrateLegacyLocalStorageAnnotations().catch(() => {
+      // Non-fatal in private browsing contexts without IndexedDB
+    });
+  }, []);
+
+  // Inactivity auto-lock protecting PHI when enabled
+  useEffect(() => {
+    if (!hasStudy || locked || security.autoLockMinutes <= 0) return;
+    const ms = Math.max(1, security.autoLockMinutes) * 60_000;
+    let timer = window.setTimeout(() => handleLockSession('idle'), ms);
+    const bump = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => handleLockSession('idle'), ms);
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'wheel',
+      'touchstart'
+    ];
+    for (const ev of events) window.addEventListener(ev, bump, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const ev of events) window.removeEventListener(ev, bump);
+    };
+  }, [hasStudy, locked, security.autoLockMinutes, handleLockSession]);
+
+  // Debounced workspace session snapshot (skipped if loggedOut or locked)
+  useEffect(() => {
+    if (!sessionSaverRef.current) {
+      sessionSaverRef.current = createDebouncedSessionSaver(1200);
+    }
+    const saver = sessionSaverRef.current;
+    if (!hasStudy || locked || security.loggedOut || !activeSeriesUid) {
+      saver.cancel();
+      return;
+    }
+    const activeSeries = loadedSeries.find((s) => s.seriesUid === activeSeriesUid);
+    if (!activeSeries) return;
+    saver.schedule({
+      studyUid: activeSeries.studyUid,
+      studyLabel: anonymize
+        ? `Estudio ${activeSeries.modality || 'CT'} (${loadedSeries.length} series)`
+        : `${activeSeries.studyDesc || 'Estudio DICOM'} · ${activeSeries.modality}`,
+      openSeriesUids: loadedSeries.map((s) => s.seriesUid),
+      activeSeriesUid,
+      compareSeriesUid: compareSeriesUid ?? '',
+      fusionSeriesUid,
+      layout,
+      ww,
+      wl,
+      invert,
+      colormap,
+      projMode,
+      slabMm,
+      pos,
+      obliqueDeg,
+      obliqueTiltDeg,
+      transforms2D: transforms,
+      camera3D,
+      clipBox,
+      settings3D,
+      fusionTransform,
+      fusionOpacity,
+      fusionMode,
+      fusionColormap,
+      measurements3D,
+      centerlines: []
+    });
+    return () => saver.cancel();
+  }, [
+    hasStudy,
+    locked,
+    security.loggedOut,
+    activeSeriesUid,
+    loadedSeries,
+    anonymize,
+    compareSeriesUid,
+    fusionSeriesUid,
+    layout,
+    ww,
+    wl,
+    invert,
+    colormap,
+    projMode,
+    slabMm,
+    pos,
+    obliqueDeg,
+    obliqueTiltDeg,
+    transforms,
+    camera3D,
+    clipBox,
+    settings3D,
+    fusionTransform,
+    fusionOpacity,
+    fusionMode,
+    fusionColormap,
+    measurements3D
+  ]);
 
   const handleSaveCustomPresets = useCallback(
     (next: WindowPresetItem[]) => {
@@ -1114,22 +1328,68 @@ export function App() {
       }
 
       setLoadedSeries(result.series);
+      for (const s of result.series) {
+        volumeMemoryCache.set(s.seriesUid, s.volume, getVolumeByteSize(s.volume));
+      }
       const primary = result.series[0];
       setActiveSeriesUid(primary.seriesUid);
       setCompareSeriesUid(result.series.length > 1 ? result.series[1].seriesUid : null);
+      setFusionSeriesUid(result.series.length > 1 ? result.series[1].seriesUid : primary.seriesUid);
+      setFusionTransform(createIdentityTransform());
+      setMeasurements3D([]);
+      setAiFindings([]);
       applyVolume(primary.volume, primary.seriesUid);
 
+      if (security.loggedOut) {
+        handleChangeSecurity({ ...security, loggedOut: false });
+      }
+
+      // Apply highest-priority matching Hanging Protocol if enabled
+      let matchedRuleName = '';
+      if (hpAutoApply) {
+        const rule = matchHangingProtocol(hangingRules, primary, result.series);
+        if (rule) {
+          matchedRuleName = ` · HP: ${rule.name}`;
+          if (typeof rule.ww === 'number' && typeof rule.wl === 'number') {
+            setWW(rule.ww);
+            setWL(rule.wl);
+          }
+          setColormap(rule.colormap);
+          if (rule.preset3D) {
+            setSettings3D((prev) => ({ ...prev, preset: rule.preset3D! }));
+          }
+          if (rule.layout === 'quad' || rule.layout === 'threePlusOne' || rule.layout === 'volume') {
+            setEnabled3D(true);
+            setLayout(rule.layout);
+          } else if (rule.layout === 'fusion' && result.series.length >= 2) {
+            setLayout('fusion');
+          } else if (rule.layout === 'compare' && result.series.length >= 2) {
+            setLayout('compare');
+          } else if (rule.layout !== 'fusion' && rule.layout !== 'compare') {
+            setLayout(rule.layout);
+          }
+          updatePrefs({
+            showLeftPanel: rule.showLeftPanel,
+            showRightPanel: rule.showRightPanel
+          });
+        }
+      }
+
       const dupText = result.duplicateCount > 0 ? ` · ${result.duplicateCount} dup. omitidos` : '';
+      const dirText =
+        typeof result.dicomDirMatched === 'number'
+          ? ` · DICOMDIR (${result.dicomDirMatched} ok${result.dicomDirMissing ? `, ${result.dicomDirMissing} falt.` : ''})`
+          : '';
       const warnText =
         result.warnings.length > 0
           ? ` (${result.warnings.length} aviso(s): ${result.warnings[0]})`
           : '';
       setLoadMessage(
-        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${dupText}${warnText}`
+        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${dupText}${dirText}${matchedRuleName}${warnText}`
       );
       recordAudit(
         'IMPORT_DICOM',
-        `${result.series.length} serie(s), ${result.fileCount} archivo(s)${dupText} (${options?.sourceLabel ?? 'local'})`
+        `${result.series.length} serie(s), ${result.fileCount} archivo(s)${dupText}${matchedRuleName} (${options?.sourceLabel ?? 'local'})`
       );
     } catch (err) {
       setLoadProgress(null);
@@ -1137,6 +1397,185 @@ export function App() {
       setLoadError(err instanceof Error ? err.message : 'Error al procesar los archivos DICOM.');
     }
   };
+
+  const handleSaveCurrentToLibrary = useCallback(async () => {
+    if (loadedSeries.length === 0) return;
+    if (security.encryptionEnabled && !isVaultUnlocked(security)) {
+      handleLockSession('vault');
+      return;
+    }
+    const res = await saveSeriesToLibrary(loadedSeries);
+    showToast(`Guardado en biblioteca (${res.savedSeries} serie(s))`);
+    recordAudit('LIBRARY_SAVE', `${res.savedStudies} estudio(s), ${res.savedSeries} serie(s)`);
+  }, [loadedSeries, security, handleLockSession, showToast, recordAudit]);
+
+  const handleOpenStudyFromLibrary = useCallback(
+    async (studyUid: string, restoreSnapshot?: SessionSnapshot) => {
+      if (security.encryptionEnabled && !isVaultUnlocked(security)) {
+        handleLockSession('vault');
+        return;
+      }
+      const series = await loadStudyFromLibrary(studyUid);
+      if (series.length === 0) {
+        showToast('El estudio no contiene series en la biblioteca local');
+        return;
+      }
+      setLoadedSeries(series);
+      for (const s of series) {
+        volumeMemoryCache.set(s.seriesUid, s.volume, getVolumeByteSize(s.volume));
+      }
+      const target =
+        (restoreSnapshot &&
+          series.find((s) => s.seriesUid === restoreSnapshot.activeSeriesUid)) ||
+        series[0];
+      setActiveSeriesUid(target.seriesUid);
+      setCompareSeriesUid(
+        restoreSnapshot?.compareSeriesUid &&
+          series.some((s) => s.seriesUid === restoreSnapshot.compareSeriesUid)
+          ? restoreSnapshot.compareSeriesUid
+          : series.length > 1
+            ? series[1].seriesUid
+            : null
+      );
+      setFusionSeriesUid(
+        restoreSnapshot?.fusionSeriesUid &&
+          series.some((s) => s.seriesUid === restoreSnapshot.fusionSeriesUid)
+          ? restoreSnapshot.fusionSeriesUid
+          : series.length > 1
+            ? series[1].seriesUid
+            : target.seriesUid
+      );
+      applyVolume(target.volume, target.seriesUid);
+      if (restoreSnapshot) {
+        setWW(restoreSnapshot.ww);
+        setWL(restoreSnapshot.wl);
+        setInvert(restoreSnapshot.invert);
+        setColormap(restoreSnapshot.colormap);
+        setProjMode(restoreSnapshot.projMode);
+        setSlabMm(restoreSnapshot.slabMm);
+        setPos({
+          x: Math.min(target.volume.nx - 1, Math.max(0, restoreSnapshot.pos.x)),
+          y: Math.min(target.volume.ny - 1, Math.max(0, restoreSnapshot.pos.y)),
+          z: Math.min(target.volume.nz - 1, Math.max(0, restoreSnapshot.pos.z))
+        });
+        setObliqueDeg(restoreSnapshot.obliqueDeg);
+        setObliqueTiltDeg(restoreSnapshot.obliqueTiltDeg);
+        if (restoreSnapshot.transforms2D) {
+          setTransforms((prev) => ({
+            axial: restoreSnapshot.transforms2D?.axial ?? prev.axial,
+            coronal: restoreSnapshot.transforms2D?.coronal ?? prev.coronal,
+            sagital: restoreSnapshot.transforms2D?.sagital ?? prev.sagital
+          }));
+        }
+        if (restoreSnapshot.camera3D) setCamera3D(restoreSnapshot.camera3D);
+        if (restoreSnapshot.clipBox) setClipBox(restoreSnapshot.clipBox);
+        if (restoreSnapshot.settings3D) {
+          setSettings3D((prev) => ({ ...prev, ...restoreSnapshot.settings3D }));
+        }
+        if (restoreSnapshot.fusionTransform) setFusionTransform(restoreSnapshot.fusionTransform);
+        if (typeof restoreSnapshot.fusionOpacity === 'number') {
+          setFusionOpacity(restoreSnapshot.fusionOpacity);
+        }
+        if (restoreSnapshot.fusionMode) setFusionMode(restoreSnapshot.fusionMode);
+        if (restoreSnapshot.fusionColormap) setFusionColormap(restoreSnapshot.fusionColormap);
+        setMeasurements3D(restoreSnapshot.measurements3D ?? []);
+        if (
+          restoreSnapshot.layout === 'quad' ||
+          restoreSnapshot.layout === 'threePlusOne' ||
+          restoreSnapshot.layout === 'volume'
+        ) {
+          setEnabled3D(true);
+        }
+        setLayout(restoreSnapshot.layout);
+      } else {
+        setFusionTransform(createIdentityTransform());
+        setMeasurements3D([]);
+      }
+      setAiFindings([]);
+      if (security.loggedOut) {
+        handleChangeSecurity({ ...security, loggedOut: false });
+      }
+      setLoadMessage(
+        `${series.length} serie(s) abiertas desde biblioteca · Activa: ${target.sliceCount} cortes`
+      );
+      recordAudit('LIBRARY_OPEN', `${series.length} serie(s) (${restoreSnapshot ? 'sesión' : 'manual'})`);
+    },
+    [security, handleLockSession, applyVolume, showToast, handleChangeSecurity, recordAudit]
+  );
+
+  const handleCloseSessionAndClear = useCallback(() => {
+    clearActiveVaultKey();
+    clearSavedSessionSnapshot();
+    volumeMemoryCache.clear();
+    segMaskRef.current = null;
+    setSegMaskVersion((v) => v + 1);
+    setSegments([]);
+    setLoadedSeries([]);
+    setActiveSeriesUid(null);
+    setCompareSeriesUid(null);
+    setFusionSeriesUid('');
+    setVolume(createEmptyVolume());
+    setMeasurements3D([]);
+    setAiFindings([]);
+    setSnapshots([]);
+    setCinePlaying(false);
+    setLocked(false);
+    setLastSession(null);
+    handleChangeSecurity({ ...security, loggedOut: true });
+    setLoadMessage('Sesión cerrada y memoria liberada.');
+    recordAudit('SESSION_LOGOUT', 'Memoria liberada y sesión limpiada');
+  }, [security, handleChangeSecurity, recordAudit]);
+
+  const handleCopyLastMeasurement = useCallback(() => {
+    const lastOrder = annotationOrderRef.current[annotationOrderRef.current.length - 1];
+    if (lastOrder?.kind === 'l') {
+      const m = lengths.find((x) => x.id === lastOrder.id);
+      if (m) {
+        const { id: _id, slice: _sl, ...rest } = m;
+        copiedMeasureRef.current = { kind: 'length', data: rest };
+        showToast('Regla copiada (Alt+V para pegar en otro corte)');
+        return;
+      }
+    }
+    if (lastOrder?.kind === 'r') {
+      const m = rois.find((x) => x.id === lastOrder.id);
+      if (m) {
+        const { id: _id, slice: _sl, ...rest } = m;
+        copiedMeasureRef.current = { kind: 'roi', data: rest };
+        showToast('ROI copiado (Alt+V para pegar en otro corte)');
+        return;
+      }
+    }
+    if (lengths.length > 0) {
+      const { id: _id, slice: _sl, ...rest } = lengths[lengths.length - 1];
+      copiedMeasureRef.current = { kind: 'length', data: rest };
+      showToast('Última regla copiada');
+    } else if (rois.length > 0) {
+      const { id: _id, slice: _sl, ...rest } = rois[rois.length - 1];
+      copiedMeasureRef.current = { kind: 'roi', data: rest };
+      showToast('Último ROI copiado');
+    } else {
+      showToast('No hay reglas ni ROIs para copiar');
+    }
+  }, [lengths, rois, showToast]);
+
+  const handlePasteMeasurementOnActiveSlice = useCallback(() => {
+    const item = copiedMeasureRef.current;
+    if (!item || activeView === 'volume') return;
+    const plane = activeView as Plane2D;
+    const dims = getPlaneDims(volume, plane);
+    const slice = pos[dims.axis];
+    const id = seqRef.current++;
+    if (item.kind === 'length') {
+      setLengths((prev) => [...prev, { ...item.data, id, view: plane, slice }]);
+      annotationOrderRef.current.push({ kind: 'l', id });
+      showToast(`Regla pegada en ${plane} #${slice + 1}`);
+    } else {
+      setRois((prev) => [...prev, { ...item.data, id, view: plane, slice }]);
+      annotationOrderRef.current.push({ kind: 'r', id });
+      showToast(`ROI pegado en ${plane} #${slice + 1}`);
+    }
+  }, [activeView, volume, pos, showToast]);
 
   const handleSelectSeriesByUid = useCallback(
     (uid: string) => {
@@ -1365,8 +1804,32 @@ export function App() {
         return;
       }
 
+      if (locked) return;
+
+      if (matchesShortcut(ev, shortcuts.commandPalette)) {
+        ev.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (matchesShortcut(ev, shortcuts.lockSession) && hasStudy) {
+        ev.preventDefault();
+        handleLockSession('manual');
+        return;
+      }
+      if (matchesShortcut(ev, shortcuts.openLibrary)) {
+        ev.preventDefault();
+        setLibraryModalOpen(true);
+        return;
+      }
+
       if (ev.key === 'Escape') {
-        if (optionsModalOpen) setOptionsModalOpen(false);
+        if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (securityHubOpen) setSecurityHubOpen(false);
+        else if (libraryModalOpen) setLibraryModalOpen(false);
+        else if (advanced3DModalOpen) setAdvanced3DModalOpen(false);
+        else if (aiQuantModalOpen) setAiQuantModalOpen(false);
+        else if (onboardingOpen) setOnboardingOpen(false);
+        else if (optionsModalOpen) setOptionsModalOpen(false);
         else if (tagsModalOpen) setTagsModalOpen(false);
         else if (exportModalOpen) setExportModalOpen(false);
         else if (urologyModalOpen) setUrologyModalOpen(false);
@@ -1374,6 +1837,19 @@ export function App() {
         else if (tool3D !== 'orbit') setTool3D('orbit');
         else setLayout(enabled3DRef.current ? 'quad' : 'mprStrip');
         return;
+      }
+
+      if (ev.altKey && !mod && !isEditing && hasStudy) {
+        if (keyLower === 'c') {
+          ev.preventDefault();
+          handleCopyLastMeasurement();
+          return;
+        }
+        if (keyLower === 'v') {
+          ev.preventDefault();
+          handlePasteMeasurementOnActiveSlice();
+          return;
+        }
       }
 
       if (mod) {
@@ -1436,6 +1912,12 @@ export function App() {
       if (
         isEditing ||
         ev.altKey ||
+        commandPaletteOpen ||
+        securityHubOpen ||
+        libraryModalOpen ||
+        advanced3DModalOpen ||
+        aiQuantModalOpen ||
+        onboardingOpen ||
         optionsModalOpen ||
         tagsModalOpen ||
         exportModalOpen ||
@@ -1517,6 +1999,15 @@ export function App() {
   }, [
     activeView,
     volume,
+    hasStudy,
+    locked,
+    shortcuts,
+    commandPaletteOpen,
+    securityHubOpen,
+    libraryModalOpen,
+    advanced3DModalOpen,
+    aiQuantModalOpen,
+    onboardingOpen,
     tagsModalOpen,
     exportModalOpen,
     urologyModalOpen,
@@ -1524,6 +2015,9 @@ export function App() {
     optionsModalOpen,
     tool3D,
     openOptions,
+    handleLockSession,
+    handleCopyLastMeasurement,
+    handlePasteMeasurementOnActiveSlice,
     handleToggleFullscreen,
     handleDownloadActivePng,
     handleToggleLeftPanel,
@@ -1555,7 +2049,7 @@ export function App() {
   }, [layout]);
 
   const shouldRenderView = (v: ViewName) => {
-    if (layout === 'compare') return false;
+    if (layout === 'compare' || layout === 'fusion') return false;
     if (v === 'volume' && !enabled3D) return false;
     if (layout === 'quad' || layout === 'threePlusOne') return true;
     if (layout === 'mprStrip') return v !== 'volume';
@@ -1612,9 +2106,30 @@ export function App() {
           {
             type: 'item',
             id: 'open-folder',
-            label: 'Abrir carpeta DICOM…',
+            label: 'Abrir carpeta DICOM / DICOMDIR…',
             shortcut: 'Ctrl+Shift+O',
             onSelect: () => folderInputRef.current?.click()
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'open-library',
+            label: 'Biblioteca local de estudios…',
+            shortcut: shortcuts.openLibrary,
+            onSelect: () => setLibraryModalOpen(true)
+          },
+          {
+            type: 'item',
+            id: 'save-library',
+            label: 'Guardar estudio actual en biblioteca',
+            disabled: !hasStudy,
+            onSelect: () => void handleSaveCurrentToLibrary()
+          },
+          {
+            type: 'item',
+            id: 'open-pacs-file',
+            label: 'Conectar PACS / DICOMweb / Worklist…',
+            onSelect: () => setDicomWebModalOpen(true)
           },
           { type: 'separator' },
           {
@@ -1636,10 +2151,26 @@ export function App() {
           {
             type: 'item',
             id: 'export-report',
-            label: 'Exportar informe y capturas…',
+            label: 'Exportar informe, DICOM SEG/SR/RTSTRUCT y vídeo…',
             shortcut: 'Ctrl+E',
             disabled: !hasStudy,
             onSelect: () => setExportModalOpen(true)
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'lock-session',
+            label: 'Bloquear sesión (ocultar PHI)',
+            shortcut: shortcuts.lockSession,
+            disabled: !hasStudy,
+            onSelect: () => handleLockSession('manual')
+          },
+          {
+            type: 'item',
+            id: 'logout-clear',
+            label: 'Cerrar estudio y limpiar memoria',
+            disabled: !hasStudy,
+            onSelect: handleCloseSessionAndClear
           },
           { type: 'separator' },
           {
@@ -1702,6 +2233,23 @@ export function App() {
             disabled: segments.length === 0,
             danger: segments.length > 0,
             onSelect: handleClearAllSegs
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'copy-last-measure',
+            label: 'Copiar última regla / ROI',
+            shortcut: 'Alt+C',
+            disabled: !hasStudy || (lengths.length === 0 && rois.length === 0),
+            onSelect: handleCopyLastMeasurement
+          },
+          {
+            type: 'item',
+            id: 'paste-last-measure',
+            label: 'Pegar medición en corte activo',
+            shortcut: 'Alt+V',
+            disabled: !hasStudy || activeView === 'volume',
+            onSelect: handlePasteMeasurementOnActiveSlice
           },
           { type: 'separator' },
           {
@@ -1823,8 +2371,25 @@ export function App() {
                   setLayout('sagital');
                   setActiveView('sagital');
                 }
+              },
+              { type: 'separator' },
+              {
+                type: 'item',
+                id: 'lay-fusion',
+                label: 'Fusión / Registro rígido 3D',
+                radio: true,
+                disabled: !hasStudy,
+                checked: layout === 'fusion',
+                onSelect: () => setLayout('fusion')
               }
             ]
+          },
+          {
+            type: 'item',
+            id: 'cmd-palette',
+            label: 'Paleta de comandos…',
+            shortcut: shortcuts.commandPalette,
+            onSelect: () => setCommandPaletteOpen(true)
           },
           { type: 'separator' },
           {
@@ -2301,6 +2866,15 @@ export function App() {
           },
           {
             type: 'item',
+            id: 'clinic-fusion',
+            label: 'Fusión y registro rígido 3D (CT/MR/PET)…',
+            checked: layout === 'fusion',
+            disabled: !hasStudy,
+            onSelect: () =>
+              setLayout((cur) => (cur === 'fusion' ? (enabled3D ? 'quad' : 'mprStrip') : 'fusion'))
+          },
+          {
+            type: 'item',
             id: 'clinic-add-prior',
             label: 'Añadir estudio previo para comparar…',
             onSelect: () => compareFileInputRef.current?.click()
@@ -2308,15 +2882,31 @@ export function App() {
           { type: 'separator' },
           {
             type: 'item',
+            id: 'clinic-adv3d',
+            label: 'Herramientas 3D avanzadas (CPR, hueso angio, OBJ)…',
+            disabled: !hasStudy,
+            onSelect: () => setAdvanced3DModalOpen(true)
+          },
+          {
+            type: 'item',
+            id: 'clinic-ai-quant',
+            label: 'Cuantificación e IA determinista (Agatston / Radiómica)…',
+            disabled: !hasStudy,
+            onSelect: () => setAiQuantModalOpen(true)
+          },
+          {
+            type: 'item',
             id: 'clinic-urology',
             label: 'Módulo de Urología (litiasis, masas, uro-TC)…',
+            disabled: !hasStudy,
             onSelect: () => setUrologyModalOpen(true)
           },
           {
             type: 'item',
             id: 'clinic-report',
-            label: 'Generar informe PDF / DICOM SC / Vídeo…',
+            label: 'Informe estructurado PDF / DICOM SEG·SR·RTSTRUCT·GSPS…',
             shortcut: 'Ctrl+E',
+            disabled: !hasStudy,
             onSelect: () => setExportModalOpen(true)
           },
           { type: 'separator' },
@@ -2336,13 +2926,13 @@ export function App() {
           {
             type: 'item',
             id: 'clinic-dicomweb',
-            label: 'Conectar DICOMweb / PACS (QIDO/WADO)…',
+            label: 'Conectar DICOMweb / PACS DIMSE / Worklist…',
             onSelect: () => setDicomWebModalOpen(true)
           },
           {
             type: 'item',
             id: 'clinic-modules',
-            label: 'Módulos, plugins IA y auditoría…',
+            label: 'Módulos y auditoría local…',
             onSelect: () => openOptions('modules')
           }
         ]
@@ -2370,6 +2960,31 @@ export function App() {
             label: 'Rendimiento y motor 3D…',
             onSelect: () => openOptions('performance')
           },
+          { type: 'separator' },
+          {
+            type: 'item',
+            id: 'opt-security',
+            label: 'Seguridad, cifrado, roles e idioma (ES/EN)…',
+            onSelect: () => openSecurityHub('security')
+          },
+          {
+            type: 'item',
+            id: 'opt-hanging',
+            label: 'Hanging Protocols automáticos…',
+            onSelect: () => openSecurityHub('hanging')
+          },
+          {
+            type: 'item',
+            id: 'opt-shortcuts-hub',
+            label: 'Configurar atajos de teclado…',
+            onSelect: () => openSecurityHub('shortcuts')
+          },
+          {
+            type: 'item',
+            id: 'opt-diag',
+            label: 'Métricas de rendimiento y matriz de códecs…',
+            onSelect: () => openSecurityHub('diagnostics')
+          },
           {
             type: 'item',
             id: 'opt-modules',
@@ -2389,6 +3004,12 @@ export function App() {
         id: 'help',
         label: 'Ayuda',
         items: [
+          {
+            type: 'item',
+            id: 'help-onboarding',
+            label: 'Asistente de inicio rápido…',
+            onSelect: () => setOnboardingOpen(true)
+          },
           {
             type: 'item',
             id: 'help-keys',
@@ -2480,22 +3101,188 @@ export function App() {
       handleTransformActive2D,
       handle3DPreset,
       handleRemoveTable,
-      handleResetCamera3D
+      handleResetCamera3D,
+      shortcuts,
+      lengths.length,
+      rois.length,
+      activeView,
+      handleSaveCurrentToLibrary,
+      handleLockSession,
+      handleCloseSessionAndClear,
+      handleCopyLastMeasurement,
+      handlePasteMeasurementOnActiveSlice,
+      openSecurityHub
     ]
   );
 
   const sidebarSizes = SIDEBAR_WIDTH_PX[prefs.sidebarWidth];
   const studyTitleBarLabel = hasStudy
     ? `${displayMeta.patient} · ${displayMeta.study} (${volume.nx}×${volume.ny}×${volume.nz})${anonymize ? ' · [PHI]' : ''}`
-    : 'Sin estudio DICOM cargado';
+    : t(lang, 'app.noStudy');
   const secondarySeries = useMemo(
     () => loadedSeries.find((s) => s.seriesUid === compareSeriesUid) ?? null,
     [loadedSeries, compareSeriesUid]
   );
+  const activeSeriesObj = useMemo(
+    () => loadedSeries.find((s) => s.seriesUid === activeSeriesUid) ?? loadedSeries[0] ?? null,
+    [loadedSeries, activeSeriesUid]
+  );
+
+  const paletteCommands = useMemo<PaletteCommand[]>(
+    () => [
+      {
+        id: 'open-files',
+        category: 'Archivo',
+        label: t(lang, 'welcome.openFiles'),
+        shortcut: 'Ctrl+O',
+        onRun: () => fileInputRef.current?.click()
+      },
+      {
+        id: 'open-folder',
+        category: 'Archivo',
+        label: t(lang, 'welcome.openFolder'),
+        shortcut: 'Ctrl+Shift+O',
+        onRun: () => folderInputRef.current?.click()
+      },
+      {
+        id: 'open-library',
+        category: 'Archivo',
+        label: t(lang, 'welcome.openLibrary'),
+        shortcut: shortcuts.openLibrary,
+        onRun: () => setLibraryModalOpen(true)
+      },
+      {
+        id: 'save-library',
+        category: 'Archivo',
+        label: 'Guardar estudio actual en biblioteca local',
+        disabled: !hasStudy,
+        onRun: () => void handleSaveCurrentToLibrary()
+      },
+      {
+        id: 'open-pacs',
+        category: 'PACS',
+        label: 'Conectar DICOMweb / PACS DIMSE / Worklist',
+        onRun: () => setDicomWebModalOpen(true)
+      },
+      {
+        id: 'layout-mpr',
+        category: 'Vista',
+        label: 'Distribución 1×3 MPR (rápido)',
+        shortcut: '1',
+        disabled: !hasStudy,
+        onRun: () => setLayout('mprStrip')
+      },
+      {
+        id: 'layout-quad',
+        category: 'Vista',
+        label: 'Distribución 2×2 + 3D',
+        shortcut: '2',
+        disabled: !hasStudy,
+        onRun: () => handleEnable3D('quad')
+      },
+      {
+        id: 'layout-compare',
+        category: 'Vista',
+        label: 'Comparación lado a lado',
+        disabled: !hasStudy,
+        onRun: () => setLayout('compare')
+      },
+      {
+        id: 'layout-fusion',
+        category: 'Vista',
+        label: 'Fusión y registro rígido 3D',
+        disabled: !hasStudy,
+        onRun: () => setLayout('fusion')
+      },
+      {
+        id: 'adv-3d',
+        category: 'Clínica 3D',
+        label: 'CPR / Centerline, quitar hueso angio y exportar OBJ',
+        disabled: !hasStudy,
+        onRun: () => setAdvanced3DModalOpen(true)
+      },
+      {
+        id: 'ai-quant',
+        category: 'Cuantificación',
+        label: 'IA determinista (Score de calcio Agatston y Radiómica 3D)',
+        disabled: !hasStudy,
+        onRun: () => setAiQuantModalOpen(true)
+      },
+      {
+        id: 'urology',
+        category: 'Clínica',
+        label: 'Módulo de Urología',
+        disabled: !hasStudy,
+        onRun: () => setUrologyModalOpen(true)
+      },
+      {
+        id: 'export-report',
+        category: 'Exportación',
+        label: 'Informe PDF y DICOM SEG / SR / RTSTRUCT / GSPS',
+        shortcut: 'Ctrl+E',
+        disabled: !hasStudy,
+        onRun: () => setExportModalOpen(true)
+      },
+      {
+        id: 'security-hub',
+        category: 'Seguridad',
+        label: 'Seguridad, cifrado AES-GCM, roles e idioma',
+        onRun: () => openSecurityHub('security')
+      },
+      {
+        id: 'hanging-protocols',
+        category: 'Opciones',
+        label: 'Hanging Protocols automáticos',
+        onRun: () => openSecurityHub('hanging')
+      },
+      {
+        id: 'shortcuts-cfg',
+        category: 'Opciones',
+        label: 'Configurar atajos de teclado',
+        onRun: () => openSecurityHub('shortcuts')
+      },
+      {
+        id: 'diag-perf',
+        category: 'Diagnóstico',
+        label: 'Métricas de rendimiento y matriz de códecs DICOM',
+        onRun: () => openSecurityHub('diagnostics')
+      },
+      {
+        id: 'lock-now',
+        category: 'Seguridad',
+        label: 'Bloquear sesión (ocultar PHI)',
+        shortcut: shortcuts.lockSession,
+        disabled: !hasStudy,
+        onRun: () => handleLockSession('manual')
+      },
+      {
+        id: 'toggle-lang',
+        category: 'Idioma',
+        label: lang === 'es' ? 'Switch interface language to English' : 'Cambiar idioma a Español',
+        onRun: () => handleChangeLang(lang === 'es' ? 'en' : 'es')
+      },
+      {
+        id: 'onboarding',
+        category: 'Ayuda',
+        label: 'Guía rápida de inicio',
+        onRun: () => setOnboardingOpen(true)
+      }
+    ],
+    [
+      lang,
+      shortcuts,
+      hasStudy,
+      handleSaveCurrentToLibrary,
+      handleEnable3D,
+      openSecurityHub,
+      handleLockSession,
+      handleChangeLang
+    ]
+  );
 
   return (
     <div
-      className="flex flex-col h-dvh min-h-0 bg-[#F1F0EA] text-[#191C24]"
+      className={`flex flex-col h-dvh min-h-0 bg-[#F1F0EA] text-[#191C24] ${highContrast ? 'contrast-125' : ''}`}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingFiles(true);
@@ -3341,21 +4128,20 @@ export function App() {
                 </div>
                 <div className="space-y-1.5">
                   <h1 className="text-xl font-semibold text-[#191C24]">
-                    Abre un estudio DICOM para comenzar
+                    {t(lang, 'welcome.title')}
                   </h1>
                   <p className="text-sm text-[#6A6E78] leading-relaxed">
-                    Arrastra aquí archivos DICOM, una carpeta completa o un paquete .zip.
-                    También puedes seleccionarlos desde tu equipo.
+                    {t(lang, 'welcome.subtitle')}
                   </p>
                 </div>
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#24406F] hover:bg-[#2E4F80] text-[#F7F4EC] text-sm font-semibold transition-colors"
                   >
                     <Upload className="w-4 h-4" />
-                    Abrir archivos DICOM
+                    {t(lang, 'welcome.openFiles')}
                   </button>
                   <button
                     type="button"
@@ -3363,14 +4149,102 @@ export function App() {
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#F6F3EC] hover:bg-[#E4E0D5] border border-[#DEDAD0] text-[#3A3D45] text-sm font-semibold transition-colors"
                   >
                     <Layers className="w-4 h-4 text-[#2E4F80]" />
-                    Abrir carpeta
+                    {t(lang, 'welcome.openFolder')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLibraryModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#F6F3EC] hover:bg-[#E4E0D5] border border-[#DEDAD0] text-[#3A3D45] text-sm font-medium transition-colors"
+                  >
+                    <Database className="w-4 h-4 text-[#2E4F80]" />
+                    {t(lang, 'welcome.openLibrary')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDicomWebModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#F6F3EC] hover:bg-[#E4E0D5] border border-[#DEDAD0] text-[#3A3D45] text-sm font-medium transition-colors"
+                  >
+                    <Server className="w-4 h-4 text-[#2E4F80]" />
+                    {t(lang, 'welcome.connectPacs')}
                   </button>
                 </div>
-                <p className="inline-flex items-center justify-center gap-1.5 text-[13px] text-[#6A6E78]">
-                  <ShieldCheck className="w-4 h-4 text-[#0E8A63] shrink-0" />
-                  Procesamiento 100% local. Los archivos no se suben a ningún servidor.
-                </p>
+                {lastSession && !security.loggedOut && (
+                  <div className="mx-auto max-w-md rounded-lg border border-[#DEDAD0] bg-[#F6F3EC] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-semibold text-[#191C24] flex items-center gap-1.5">
+                        <History className="w-3.5 h-3.5 text-[#2E4F80] shrink-0" />
+                        {t(lang, 'welcome.restoreSession')}
+                      </div>
+                      <div className="text-[11px] text-[#6A6E78] truncate">
+                        {lastSession.studyLabel}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleOpenStudyFromLibrary(lastSession.studyUid, lastSession).catch(
+                            () => {
+                              showToast(
+                                'Guarda el estudio en la biblioteca local para restaurarlo.'
+                              );
+                            }
+                          )
+                        }
+                        className="px-2.5 py-1 rounded bg-[#24406F] hover:bg-[#2E4F80] text-[#F7F4EC] text-xs font-medium"
+                      >
+                        Abrir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearSavedSessionSnapshot();
+                          setLastSession(null);
+                        }}
+                        className="px-1.5 py-1 rounded text-xs text-[#6A6E78] hover:bg-[#E4E0D5]"
+                        aria-label="Descartar sesión anterior"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-col items-center gap-1.5">
+                  <p className="inline-flex items-center justify-center gap-1.5 text-[13px] text-[#6A6E78]">
+                    <ShieldCheck className="w-4 h-4 text-[#0E8A63] shrink-0" />
+                    {t(lang, 'welcome.localNotice')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingOpen(true)}
+                    className="inline-flex items-center gap-1 text-xs text-[#24406F] hover:underline"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    {lang === 'en' ? 'Quick start guide' : 'Guía rápida'} · Ctrl+K
+                  </button>
+                </div>
               </div>
+            </div>
+          ) : layout === 'fusion' && activeSeriesObj ? (
+            <div className="flex-1 min-h-0 flex">
+              <FusionView
+                primary={activeSeriesObj}
+                allSeries={loadedSeries}
+                secondaryUid={fusionSeriesUid || activeSeriesObj.seriesUid}
+                onChangeSecondaryUid={setFusionSeriesUid}
+                ww={ww}
+                wl={wl}
+                invert={invert}
+                transform={fusionTransform}
+                onChangeTransform={setFusionTransform}
+                opacity={fusionOpacity}
+                onChangeOpacity={setFusionOpacity}
+                mode={fusionMode}
+                onChangeMode={setFusionMode}
+                secondaryColormap={fusionColormap}
+                onChangeSecondaryColormap={setFusionColormap}
+                onAudit={recordAudit}
+              />
             </div>
           ) : layout === 'compare' ? (
             <div className="flex-1 min-h-0 flex">
@@ -4275,6 +5149,10 @@ export function App() {
           slabMm={slabMm}
           cineFps={cineFps}
           anonymize={anonymize}
+          anonymizationProfile={security.anonymizationProfile}
+          role={security.role}
+          maskData={segMaskRef.current?.data ?? null}
+          measurements3D={measurements3D}
           lengths={lengths}
           angles={angles}
           rois={rois}
@@ -4314,14 +5192,125 @@ export function App() {
         />
       )}
 
+      {hasStudy && (
+        <Advanced3DModal
+          open={advanced3DModalOpen}
+          volume={volume}
+          currentPos={pos}
+          ww={ww}
+          wl={wl}
+          maskData={segMaskRef.current?.data ?? null}
+          segments={segments}
+          measurements3D={measurements3D}
+          onChangeMeasurements3D={setMeasurements3D}
+          onJumpToVoxel={(pt) => setPos(pt)}
+          onMaskMutated={() => {
+            if (!segMaskRef.current) {
+              ensureSegMask(volume);
+            }
+            if (segMaskRef.current) {
+              segMaskRef.current.version += 1;
+            }
+            setSegMaskVersion((v) => v + 1);
+          }}
+          onAudit={recordAudit}
+          onClose={() => setAdvanced3DModalOpen(false)}
+        />
+      )}
+
+      {hasStudy && (
+        <AiQuantModal
+          open={aiQuantModalOpen}
+          volume={volume}
+          maskData={segMaskRef.current?.data ?? null}
+          segments={segments}
+          findings={aiFindings}
+          onChangeFindings={setAiFindings}
+          onJumpToVoxel={(pt) => {
+            setPos(pt);
+            setAiQuantModalOpen(false);
+          }}
+          onAudit={recordAudit}
+          onClose={() => setAiQuantModalOpen(false)}
+        />
+      )}
+
+      <StudyLibraryModal
+        open={libraryModalOpen}
+        hasActiveStudy={hasStudy}
+        anonymize={anonymize}
+        anonymizationProfile={security.anonymizationProfile}
+        role={security.role}
+        vaultLocked={security.encryptionEnabled && !isVaultUnlocked(security)}
+        onClose={() => setLibraryModalOpen(false)}
+        onOpenStudy={async (studyUid) => {
+          await handleOpenStudyFromLibrary(studyUid);
+          setLibraryModalOpen(false);
+        }}
+        onSaveCurrentStudy={handleSaveCurrentToLibrary}
+        onAudit={recordAudit}
+        onRequestUnlock={() => handleLockSession('vault')}
+      />
+
       <DicomWebModal
         open={dicomWebModalOpen}
+        role={security.role}
         onImportFiles={(files, sourceLabel) => {
           setDicomWebModalOpen(false);
           void handleFilesSelected(files, { sourceLabel });
         }}
         onAudit={recordAudit}
         onClose={() => setDicomWebModalOpen(false)}
+      />
+
+      <SecurityHubModal
+        open={securityHubOpen}
+        initialTab={securityHubTab}
+        lang={lang}
+        onChangeLang={handleChangeLang}
+        highContrast={highContrast}
+        onToggleHighContrast={() => setHighContrast((v) => !v)}
+        security={security}
+        onChangeSecurity={handleChangeSecurity}
+        onLockNow={() => {
+          setSecurityHubOpen(false);
+          handleLockSession('manual');
+        }}
+        hangingRules={hangingRules}
+        onChangeHangingRules={setHangingRules}
+        hpAutoApply={hpAutoApply}
+        onChangeHpAutoApply={setHpAutoApply}
+        shortcuts={shortcuts}
+        onChangeShortcuts={setShortcuts}
+        auditLog={auditLog}
+        onAudit={recordAudit}
+        onClose={() => setSecurityHubOpen(false)}
+      />
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        commands={paletteCommands}
+        onClose={() => setCommandPaletteOpen(false)}
+      />
+
+      <OnboardingModal
+        open={onboardingOpen}
+        lang={lang}
+        onClose={() => setOnboardingOpen(false)}
+        onOpenFiles={() => fileInputRef.current?.click()}
+        onOpenLibrary={() => setLibraryModalOpen(true)}
+      />
+
+      <LockScreenOverlay
+        open={locked}
+        lang={lang}
+        security={security}
+        reason={lockReason}
+        onUnlock={() => {
+          setLocked(false);
+          recordAudit('SESSION_UNLOCK', 'Sesión desbloqueada');
+        }}
+        onCloseSessionAndClear={handleCloseSessionAndClear}
       />
 
       <OptionsModal
