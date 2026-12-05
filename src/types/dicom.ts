@@ -116,8 +116,6 @@ export interface StudyMeta {
   frameOfReferenceUid?: string;
   sopInstanceUidFirst?: string;
   phaseLabel?: string;
-  isSynthetic: boolean;
-  phantomId?: 'craneo' | 'torax' | 'abdomen';
   defaultWW?: number;
   defaultWL?: number;
 }

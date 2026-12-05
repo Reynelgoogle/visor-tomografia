@@ -3,9 +3,9 @@
 Visor de tomografía DICOM con MPR multiplanar (axial, coronal, sagital),
 proyecciones MIP/MinIP/Avg, mediciones clínicas y reconstrucción
 volumétrica 3D por GPU (WebGL2). Carga local real de DICOM, ventanas HU,
-mediciones/ROI, cine y exportación PNG. Incluye volúmenes sintéticos
-(fantasmas anatómicos: cráneo, tórax, abdomen) para probar sin estudios
-reales. Todo se procesa en local: no sube estudios a ningún servidor.
+mediciones/ROI, cine y exportación PNG. El visor arranca vacío y requiere
+abrir un estudio DICOM real. Todo se procesa en local: no sube estudios a
+ningún servidor.
 
 Stack: React 19 + TypeScript + Vite + Tailwind CSS. `dicom-parser` para
 leer DICOM, `server.js` (Express) solo para servir el build web.
@@ -52,12 +52,10 @@ Al arrancar, el visor escribe `visor-timing.log` junto al `.exe` con
 ## Probar tiempos de carga y respuesta (casos reales)
 
 1. **Arranque:** anota `app-ready-ms` y `window-load-ms` del log y el
-   tiempo hasta que se ve el fantasma de cráneo.
-2. **Fantasmas:** cambia entre cráneo, tórax y abdomen y anota el tiempo
-   hasta que cambia la vista 3D.
-3. **DICOM real:** carga una carpeta/serie DICOM real y anota el tiempo
-   de carga, el cambio de corte (cine) y la rotación 3D.
-4. **Sin internet:** el visor funciona offline, salvo las fuentes de
+   tiempo hasta que aparece la pantalla de bienvenida.
+2. **Carga DICOM real:** abre una carpeta/serie DICOM real y anota el
+   tiempo de carga, el cambio de corte (cine) y la rotación 3D.
+3. **Sin internet:** el visor funciona offline, salvo las fuentes de
    Google Fonts, que caen a la fuente del sistema.
 
 ## Alcance

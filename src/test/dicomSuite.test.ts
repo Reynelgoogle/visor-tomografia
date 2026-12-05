@@ -91,8 +91,7 @@ function makeTestVolume(
       studyInstanceUid: '1.2.826.0.1.3680043.8.498.100',
       seriesInstanceUid: '1.2.826.0.1.3680043.8.498.200',
       defaultWW: 400,
-      defaultWL: 40,
-      isSynthetic: false
+      defaultWL: 40
     },
     tags: [
       { tag: '(0010,0010)', vr: 'PN', name: 'PatientName', value: 'DOE^JOHN' },
@@ -391,8 +390,7 @@ describe('Phase 4 & 7: DICOM Secondary Capture export & DICOMweb client utilitie
       sliceThicknessMm: 1.25,
       studyInstanceUid: '1.2.840.113619.2.55.1',
       defaultWW: 400,
-      defaultWL: 40,
-      isSynthetic: false
+      defaultWL: 40
     };
 
     const dcmBytes = buildDicomSecondaryCapture(rgba, w, h, meta, false);

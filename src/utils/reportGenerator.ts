@@ -192,9 +192,8 @@ export function exportClinicalPdfReport(params: PdfReportParams): string {
   );
   y = 30;
 
-  // Warning banner for synthetic / non-calibrated / irregular data
+  // Warning banner for non-calibrated / irregular data
   const notices: string[] = [];
-  if (meta.isSynthetic) notices.push('Fantoma sintético de demostración (no corresponde a paciente real).');
   if (volume.geometry && !volume.geometry.hasPhysicalSpacing) {
     notices.push('Sin calibración PixelSpacing física explícita; mediciones en mm son aproximadas.');
   }

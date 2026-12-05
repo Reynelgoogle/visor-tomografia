@@ -20,7 +20,6 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import type { PhantomId } from '../dicom/phantoms';
 import type {
   AuditLogEntry,
   InterpolationMode,
@@ -353,38 +352,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 </div>
 
                 <div className="space-y-3 border-t border-[#DEDAD0] pt-3">
-                  <div className="flex items-center justify-between gap-4 py-1">
-                    <div>
-                      <div className="text-sm font-medium text-[#2A2D35]">Estudio de prueba al iniciar</div>
-                      <div className="text-[13px] text-[#6A6E78]">
-                        Fantoma anatómico cargado antes de abrir un DICOM real.
-                      </div>
-                    </div>
-                    <div className="flex gap-1">
-                      {(
-                        [
-                          { id: 'craneo', label: 'Cráneo' },
-                          { id: 'torax', label: 'Tórax' },
-                          { id: 'abdomen', label: 'Abdomen' }
-                        ] as Array<{ id: PhantomId; label: string }>
-                      ).map((ph) => (
-                        <button
-                          key={ph.id}
-                          type="button"
-                          onClick={() => onUpdatePrefs({ defaultPhantom: ph.id })}
-                          className={`px-2.5 py-1 rounded text-[13px] font-medium border transition-colors ${
-                            prefs.defaultPhantom === ph.id
-                              ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#3F5F8F]'
-                              : 'bg-[#F6F3EC] border-[#DEDAD0] text-[#6A6E78] hover:text-[#2A2D35]'
-                          }`}
-                        >
-                          {ph.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-1 border-t border-[#DEDAD0]/75 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-1">
                     <div>
                       <div className="text-sm font-medium text-[#2A2D35]">Forma de ROI predeterminada</div>
                       <div className="text-[13px] text-[#6A6E78]">

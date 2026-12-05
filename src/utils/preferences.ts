@@ -1,10 +1,8 @@
-import type { PhantomId } from '../dicom/phantoms';
 import type { InterpolationMode, RoiShape } from '../types/dicom';
 
 export type SidebarWidthPreset = 'compact' | 'standard' | 'wide';
 
 export interface AppPreferences {
-  defaultPhantom: PhantomId;
   showLeftPanel: boolean;
   showRightPanel: boolean;
   showToolbar: boolean;
@@ -25,7 +23,6 @@ export interface AppPreferences {
 }
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  defaultPhantom: 'craneo',
   showLeftPanel: true,
   showRightPanel: true,
   showToolbar: true,
@@ -59,12 +56,6 @@ export function loadPreferences(): AppPreferences {
     if (!raw) return { ...DEFAULT_PREFERENCES };
     const parsed = JSON.parse(raw) as Partial<AppPreferences>;
     return {
-      defaultPhantom:
-        parsed.defaultPhantom === 'craneo' ||
-        parsed.defaultPhantom === 'torax' ||
-        parsed.defaultPhantom === 'abdomen'
-          ? parsed.defaultPhantom
-          : DEFAULT_PREFERENCES.defaultPhantom,
       showLeftPanel:
         typeof parsed.showLeftPanel === 'boolean'
           ? parsed.showLeftPanel

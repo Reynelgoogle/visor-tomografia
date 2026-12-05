@@ -959,7 +959,6 @@ function buildSeriesVolume(
       frameOfReferenceUid: orderedFirst.frameOfReferenceUid || undefined,
       sopInstanceUidFirst: sopInstanceUids[0] || undefined,
       phaseLabel,
-      isSynthetic: false,
       defaultWW,
       defaultWL
     },

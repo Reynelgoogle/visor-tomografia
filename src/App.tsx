@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
 import { getDisplayMeta, voxelToPatientLPS } from './dicom/dicomGeometry';
-import { generatePhantomVolume, type PhantomId } from './dicom/phantoms';
+import { createEmptyVolume } from './dicom/emptyVolume';
 import { CompareView } from './components/CompareView';
 import { DesktopMenuBar, type TopMenuGroup } from './components/DesktopMenuBar';
 import { DicomTagsModal } from './components/DicomTagsModal';
@@ -213,13 +213,11 @@ const CursorTelemetryCompact = memo(
 
 export function App() {
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
-  const [phantomId, setPhantomId] = useState<PhantomId>(() => prefs.defaultPhantom);
-  const [volume, setVolume] = useState<VolumeData>(() =>
-    generatePhantomVolume(prefs.defaultPhantom)
-  );
+  const [volume, setVolume] = useState<VolumeData>(() => createEmptyVolume());
   const [loadedSeries, setLoadedSeries] = useState<LoadedSeries[]>([]);
   const [activeSeriesUid, setActiveSeriesUid] = useState<string | null>(null);
   const [compareSeriesUid, setCompareSeriesUid] = useState<string | null>(null);
+  const hasStudy = loadedSeries.length > 0;
   const [anonymize, setAnonymize] = useState<boolean>(() => prefs.anonymizeByDefault);
   const [customPresets, setCustomPresets] = useState<WindowPresetItem[]>(() =>
     loadCustomWindowPresets()
@@ -271,8 +269,8 @@ export function App() {
   const [tool3D, setTool3D] = useState<Tool3DMode>('orbit');
   const [settings3D, setSettings3D] = useState<Settings3D>(() => ({
     renderMode: 'vr',
-    preset: prefs.defaultPhantom === 'abdomen' ? 'viscera' : 'bone',
-    thresholdHU: prefs.defaultPhantom === 'abdomen' ? 35 : 180,
+    preset: 'bone',
+    thresholdHU: 180,
     opacity: 0.9,
     shading: 0.85,
     brightness: 1.08,
@@ -519,7 +517,7 @@ export function App() {
   // Persist per-series annotations cleanly
   useEffect(() => {
     if (hydratingAnnRef.current) return;
-    if (!effectiveSeriesKey || volume.meta.isSynthetic) return;
+    if (!hasStudy || !effectiveSeriesKey) return;
     saveSeriesAnnotations({
       seriesUid: effectiveSeriesKey,
       updatedAt: new Date().toISOString(),
@@ -529,7 +527,7 @@ export function App() {
       probes,
       textAnnotations
     });
-  }, [effectiveSeriesKey, volume.meta.isSynthetic, lengths, angles, rois, probes, textAnnotations]);
+  }, [effectiveSeriesKey, hasStudy, lengths, angles, rois, probes, textAnnotations]);
 
   // Sync comparison deltas when active study pair changes
   useEffect(() => {
@@ -1016,7 +1014,7 @@ export function App() {
 
     // Hydrate persisted annotations & urology case for real DICOM series
     hydratingAnnRef.current = true;
-    const saved = !nextVol.meta.isSynthetic ? loadSeriesAnnotations(key) : null;
+    const saved = loadSeriesAnnotations(key);
     if (saved) {
       setLengths(saved.lengths);
       setAngles(saved.angles);
@@ -1046,37 +1044,21 @@ export function App() {
       hydratingAnnRef.current = false;
     }, 0);
 
-    // Pick smart 3D preset based on phantom or study description.
+    // Pick smart 3D preset based on study description.
     const desc = `${nextVol.meta.study} ${nextVol.meta.series}`.toLowerCase();
     if (
-      nextVol.meta.phantomId === 'abdomen' ||
       desc.includes('abdo') ||
       desc.includes('renal') ||
       desc.includes('pelv') ||
       desc.includes('uro')
     ) {
       setSettings3D((prev) => ({ ...prev, preset: 'viscera', thresholdHU: 35, contrastScale: 1 }));
-    } else if (nextVol.meta.isSynthetic) {
-      setSettings3D((prev) => ({ ...prev, preset: 'bone', thresholdHU: 180, contrastScale: 1 }));
     } else if (desc.includes('angio') || desc.includes('cta')) {
       setSettings3D((prev) => ({ ...prev, preset: 'angio', thresholdHU: 115, contrastScale: 1 }));
     } else {
       setSettings3D((prev) => ({ ...prev, preset: 'bone', thresholdHU: 180, contrastScale: 1 }));
     }
   }, []);
-
-  const handleSelectPhantom = useCallback(
-    (id: PhantomId) => {
-      setPhantomId(id);
-      setLoadedSeries([]);
-      setActiveSeriesUid(null);
-      setCompareSeriesUid(null);
-      setLoadError(null);
-      setLoadMessage('Volumen sintético anatómico activo para demostración y pruebas.');
-      applyVolume(generatePhantomVolume(id));
-    },
-    [applyVolume]
-  );
 
   const handleCancelLoad = useCallback(() => {
     loadAbortRef.current?.abort();
@@ -1634,31 +1616,13 @@ export function App() {
             shortcut: 'Ctrl+Shift+O',
             onSelect: () => folderInputRef.current?.click()
           },
-          {
-            type: 'submenu',
-            id: 'samples',
-            label: 'Estudios de prueba',
-            items: (
-              [
-                { id: 'craneo', label: 'Cráneo CT' },
-                { id: 'torax', label: 'Tórax CT' },
-                { id: 'abdomen', label: 'Abdomen CT' }
-              ] as Array<{ id: PhantomId; label: string }>
-            ).map((ph) => ({
-              type: 'item',
-              id: `phantom-${ph.id}`,
-              label: ph.label,
-              radio: true,
-              checked: volume.meta.isSynthetic && phantomId === ph.id,
-              onSelect: () => handleSelectPhantom(ph.id)
-            }))
-          },
           { type: 'separator' },
           {
             type: 'item',
             id: 'dicom-tags',
             label: 'Metadatos DICOM…',
             shortcut: 'Ctrl+I',
+            disabled: !hasStudy,
             onSelect: () => setTagsModalOpen(true)
           },
           {
@@ -1666,6 +1630,7 @@ export function App() {
             id: 'save-png',
             label: 'Guardar PNG de vista activa',
             shortcut: 'Ctrl+S',
+            disabled: !hasStudy,
             onSelect: handleDownloadActivePng
           },
           {
@@ -1673,6 +1638,7 @@ export function App() {
             id: 'export-report',
             label: 'Exportar informe y capturas…',
             shortcut: 'Ctrl+E',
+            disabled: !hasStudy,
             onSelect: () => setExportModalOpen(true)
           },
           { type: 'separator' },
@@ -2453,8 +2419,7 @@ export function App() {
       }
     ],
     [
-      volume.meta.isSynthetic,
-      phantomId,
+      hasStudy,
       undoSculptCount,
       hasSculptCuts,
       totalAnnotations,
@@ -2515,13 +2480,14 @@ export function App() {
       handleTransformActive2D,
       handle3DPreset,
       handleRemoveTable,
-      handleResetCamera3D,
-      handleSelectPhantom
+      handleResetCamera3D
     ]
   );
 
   const sidebarSizes = SIDEBAR_WIDTH_PX[prefs.sidebarWidth];
-  const studyTitleBarLabel = `${displayMeta.patient} · ${displayMeta.study} (${volume.nx}×${volume.ny}×${volume.nz})${anonymize ? ' · [PHI]' : ''}`;
+  const studyTitleBarLabel = hasStudy
+    ? `${displayMeta.patient} · ${displayMeta.study} (${volume.nx}×${volume.ny}×${volume.nz})${anonymize ? ' · [PHI]' : ''}`
+    : 'Sin estudio DICOM cargado';
   const secondarySeries = useMemo(
     () => loadedSeries.find((s) => s.seriesUid === compareSeriesUid) ?? null,
     [loadedSeries, compareSeriesUid]
@@ -2729,7 +2695,7 @@ export function App() {
 
           <div className="flex-1" />
 
-          {!showRightPanel && <CursorTelemetryCompact volume={volume} pos={pos} />}
+          {!showRightPanel && hasStudy && <CursorTelemetryCompact volume={volume} pos={pos} />}
 
           {/* Layout Selector */}
           <div className="flex items-center gap-1 p-0.5 bg-[#F1F0EA] border border-[#DEDAD0] rounded-md shrink-0">
@@ -2840,7 +2806,7 @@ export function App() {
       {/* ======= Main Workstation Split Console ======= */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 relative">
         {/* Left Panel: Study, Series, Window & MPR */}
-        {showLeftPanel && (
+        {showLeftPanel && hasStudy && (
           <aside
             className={`w-full ${sidebarSizes.left} shrink-0 bg-[#FBFAF6] border-b lg:border-b-0 lg:border-r border-[#DEDAD0]/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-2 lg:order-1`}
           >
@@ -2852,7 +2818,7 @@ export function App() {
                 </h2>
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono text-[12.5px] text-[#2E4F80]">
-                    {volume.meta.modality} · {volume.meta.isSynthetic ? 'Prueba' : 'Local'}
+                    {volume.meta.modality} · Local
                   </span>
                   <button
                     type="button"
@@ -3367,7 +3333,46 @@ export function App() {
               </button>
             </div>
           )}
-          {layout === 'compare' ? (
+          {!hasStudy ? (
+            <div className="flex-1 min-h-0 grid place-items-center p-4">
+              <div className="w-full max-w-xl text-center space-y-5 rounded-xl border border-[#DEDAD0] bg-[#FBFAF6] px-6 py-10 shadow-sm">
+                <div className="mx-auto w-14 h-14 rounded-full bg-[#24406F]/10 border border-[#24406F]/25 grid place-items-center">
+                  <Upload className="w-7 h-7 text-[#2E4F80]" />
+                </div>
+                <div className="space-y-1.5">
+                  <h1 className="text-xl font-semibold text-[#191C24]">
+                    Abre un estudio DICOM para comenzar
+                  </h1>
+                  <p className="text-sm text-[#6A6E78] leading-relaxed">
+                    Arrastra aquí archivos DICOM, una carpeta completa o un paquete .zip.
+                    También puedes seleccionarlos desde tu equipo.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#24406F] hover:bg-[#2E4F80] text-[#F7F4EC] text-sm font-semibold transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                    Abrir archivos DICOM
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => folderInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#F6F3EC] hover:bg-[#E4E0D5] border border-[#DEDAD0] text-[#3A3D45] text-sm font-semibold transition-colors"
+                  >
+                    <Layers className="w-4 h-4 text-[#2E4F80]" />
+                    Abrir carpeta
+                  </button>
+                </div>
+                <p className="inline-flex items-center justify-center gap-1.5 text-[13px] text-[#6A6E78]">
+                  <ShieldCheck className="w-4 h-4 text-[#0E8A63] shrink-0" />
+                  Procesamiento 100% local. Los archivos no se suben a ningún servidor.
+                </p>
+              </div>
+            </div>
+          ) : layout === 'compare' ? (
             <div className="flex-1 min-h-0 flex">
               <CompareView
                 primaryVolume={volume}
@@ -3632,7 +3637,7 @@ export function App() {
         )}
 
         {/* Right Panel: Live HU Probe, 3D Reconstruction Studio & Measurements */}
-        {showRightPanel && (
+        {showRightPanel && hasStudy && (
           <aside
             className={`w-full ${sidebarSizes.right} shrink-0 bg-[#FBFAF6] border-t lg:border-t-0 lg:border-l border-[#DEDAD0]/90 overflow-y-auto thin-scroll p-3.5 space-y-5 order-3`}
           >
@@ -4246,62 +4251,68 @@ export function App() {
       )}
 
       {/* Modals */}
-      <DicomTagsModal
-        open={tagsModalOpen}
-        meta={volume.meta}
-        tags={volume.tags}
-        anonymize={anonymize}
-        onToggleAnonymize={() => setAnonymize((v) => !v)}
-        onClose={() => setTagsModalOpen(false)}
-      />
+      {hasStudy && (
+        <DicomTagsModal
+          open={tagsModalOpen}
+          meta={volume.meta}
+          tags={volume.tags}
+          anonymize={anonymize}
+          onToggleAnonymize={() => setAnonymize((v) => !v)}
+          onClose={() => setTagsModalOpen(false)}
+        />
+      )}
 
-      <ExportReportModal
-        open={exportModalOpen}
-        volume={volume}
-        activeView={activeView}
-        ww={ww}
-        wl={wl}
-        invert={invert}
-        colormap={colormap}
-        projMode={projMode}
-        slabMm={slabMm}
-        cineFps={cineFps}
-        anonymize={anonymize}
-        lengths={lengths}
-        angles={angles}
-        rois={rois}
-        probes={probes}
-        textAnnotations={textAnnotations}
-        segments={segments}
-        urology={urologyData}
-        comparisonDeltas={comparisonDeltas}
-        snapshots={snapshots}
-        onToggleAnonymize={() => setAnonymize((v) => !v)}
-        onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
-        onRemoveSnapshot={handleRemoveSnapshot}
-        onCaptureActiveDataUrl={captureActiveDataUrl}
-        onAudit={recordAudit}
-        onClose={() => setExportModalOpen(false)}
-      />
+      {hasStudy && (
+        <ExportReportModal
+          open={exportModalOpen}
+          volume={volume}
+          activeView={activeView}
+          ww={ww}
+          wl={wl}
+          invert={invert}
+          colormap={colormap}
+          projMode={projMode}
+          slabMm={slabMm}
+          cineFps={cineFps}
+          anonymize={anonymize}
+          lengths={lengths}
+          angles={angles}
+          rois={rois}
+          probes={probes}
+          textAnnotations={textAnnotations}
+          segments={segments}
+          urology={urologyData}
+          comparisonDeltas={comparisonDeltas}
+          snapshots={snapshots}
+          onToggleAnonymize={() => setAnonymize((v) => !v)}
+          onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
+          onRemoveSnapshot={handleRemoveSnapshot}
+          onCaptureActiveDataUrl={captureActiveDataUrl}
+          onAudit={recordAudit}
+          onClose={() => setExportModalOpen(false)}
+        />
+      )}
 
-      <UrologyModal
-        open={urologyModalOpen}
-        volume={volume}
-        pos={pos}
-        seriesList={loadedSeries}
-        activeSeriesUid={activeSeriesUid ?? ''}
-        lengths={lengths}
-        rois={rois}
-        segments={segments}
-        data={urologyData}
-        onChange={handleChangeUrologyData}
-        onSelectSeries={handleSelectSeriesByUid}
-        onJumpToVoxel={(voxel) => {
-          setPos(voxel);
-          setUrologyModalOpen(false);
-        }}
-        onClose={() => setUrologyModalOpen(false)}
-      />
+      {hasStudy && (
+        <UrologyModal
+          open={urologyModalOpen}
+          volume={volume}
+          pos={pos}
+          seriesList={loadedSeries}
+          activeSeriesUid={activeSeriesUid ?? ''}
+          lengths={lengths}
+          rois={rois}
+          segments={segments}
+          data={urologyData}
+          onChange={handleChangeUrologyData}
+          onSelectSeries={handleSelectSeriesByUid}
+          onJumpToVoxel={(voxel) => {
+            setPos(voxel);
+            setUrologyModalOpen(false);
+          }}
+          onClose={() => setUrologyModalOpen(false)}
+        />
+      )}
 
       <DicomWebModal
         open={dicomWebModalOpen}
