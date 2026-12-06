@@ -45,26 +45,26 @@ export const TRANSFER_SYNTAX_MATRIX: TransferSyntaxCapability[] = [
   {
     uid: '1.2.840.10008.1.2.4.80',
     name: 'JPEG-LS Lossless',
-    support: 'plugin-ready',
-    notes: 'Hook registerDicomFrameDecoder() listo para CharLS WASM'
+    support: 'native',
+    notes: 'Decodificación real CharLS WASM/JS (carga diferida)'
   },
   {
     uid: '1.2.840.10008.1.2.4.81',
     name: 'JPEG-LS Near-Lossless',
-    support: 'plugin-ready',
-    notes: 'Hook registerDicomFrameDecoder() listo para CharLS WASM'
+    support: 'native',
+    notes: 'Decodificación real CharLS WASM/JS (carga diferida)'
   },
   {
     uid: '1.2.840.10008.1.2.4.90',
     name: 'JPEG 2000 Image Compression (Lossless)',
-    support: 'plugin-ready',
-    notes: 'Hook registerDicomFrameDecoder() listo para OpenJPEG WASM'
+    support: 'native',
+    notes: 'Decodificación real OpenJPEG WASM/JS (carga diferida)'
   },
   {
     uid: '1.2.840.10008.1.2.4.91',
     name: 'JPEG 2000 Image Compression',
-    support: 'plugin-ready',
-    notes: 'Hook registerDicomFrameDecoder() listo para OpenJPEG WASM'
+    support: 'native',
+    notes: 'Decodificación real OpenJPEG WASM/JS (carga diferida)'
   }
 ];
 

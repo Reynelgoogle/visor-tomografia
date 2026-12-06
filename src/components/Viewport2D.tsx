@@ -5,29 +5,42 @@ import {
   Minimize2,
   RotateCw,
   Ruler,
-  ScanSearch
+  ScanSearch,
+  Star
 } from 'lucide-react';
 import type {
   AngleMeasurement,
   AnnotationKind,
+  CobbAngleMeasurement,
   ColorMapId,
   HuProbe,
+  ImportedRtRoi,
   InterpolationMode,
   LengthMeasurement,
   MprProjectionMode,
+  PetSuvParams,
   Plane2D,
+  RecistMeasurement,
   RoiMeasurement,
   RoiShape,
   SegmentItem,
+  ShutterBox,
   TextAnnotation,
   ToolMode,
   UreterTrackPoint,
   Viewport2DTransformState,
+  VoiLutShape,
   VolumeData
 } from '../types/dicom';
 import { getPlaneOrientationLabels } from '../dicom/dicomGeometry';
 import { get2DColorLut } from '../utils/colormaps';
 import { setHoverVoxelInfo } from '../utils/cursorProbeStore';
+import {
+  applyVoiLutNormalized,
+  computeCobbAngleDeg,
+  computeOrthogonalRecistAxes,
+  computePetSuvBw
+} from '../utils/weasisClinical';
 import {
   computePolygonRoiStats,
   computeRoiStats,
@@ -93,6 +106,23 @@ interface Viewport2DProps {
   onBrushStroke?: (plane: Plane2D, sliceIdx: number, u: number, v: number, erase: boolean) => void;
   onBrushStrokeEnd?: () => void;
   registerCapture?: (plane: Plane2D, fn: (() => string | null) | null) => void;
+  /* Weasis clinical extensions (all optional for full backwards compatibility) */
+  lutShape?: VoiLutShape;
+  magnifierZoom?: number;
+  cobbAngles?: CobbAngleMeasurement[];
+  recistMeasures?: RecistMeasurement[];
+  shutterBoxes?: ShutterBox[];
+  shutterAllSlices?: boolean;
+  importedRtRois?: ImportedRtRoi[];
+  isKeyImage?: boolean;
+  isCalibrated?: boolean;
+  petSuvParams?: PetSuvParams | null;
+  onAddCobb?: (c: Omit<CobbAngleMeasurement, 'id'>) => void;
+  onAddRecist?: (r: Omit<RecistMeasurement, 'id'>) => void;
+  onAddShutter?: (s: Omit<ShutterBox, 'id'>) => void;
+  onCalibrateLine?: (measuredMm: number, realMm: number) => void;
+  onResetCalibration?: () => void;
+  onToggleKeyImage?: (plane: Plane2D, slice: number) => void;
 }
 
 const PLANE_META: Record<Plane2D, { title: string; color: string }> = {
@@ -117,6 +147,12 @@ interface PendingAnnotationDraft {
   v1: number;
   u2?: number;
   v2?: number;
+  screenX: number;
+  screenY: number;
+}
+
+interface PendingCalibrationDraft {
+  measuredMm: number;
   screenX: number;
   screenY: number;
 }
@@ -170,7 +206,23 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   onSegmentSeed,
   onBrushStroke,
   onBrushStrokeEnd,
-  registerCapture
+  registerCapture,
+  lutShape = 'linear',
+  magnifierZoom = 2.5,
+  cobbAngles = [],
+  recistMeasures = [],
+  shutterBoxes = [],
+  shutterAllSlices = true,
+  importedRtRois = [],
+  isKeyImage = false,
+  isCalibrated = false,
+  petSuvParams = null,
+  onAddCobb,
+  onAddRecist,
+  onAddShutter,
+  onCalibrateLine,
+  onResetCalibration,
+  onToggleKeyImage
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
   const imgCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -188,7 +240,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const pendingRoiRef = useRef<{ u1: number; v1: number; u2: number; v2: number } | null>(null);
   const pendingPolyRef = useRef<Array<{ u: number; v: number }>>([]);
   const pendingArrowRef = useRef<{ u1: number; v1: number; u2: number; v2: number } | null>(null);
+  const pendingCobbRef = useRef<Array<{ u: number; v: number }>>([]);
+  const pendingRecistRef = useRef<Array<{ u: number; v: number }>>([]);
+  const pendingShutterRef = useRef<{ u1: number; v1: number; u2: number; v2: number } | null>(null);
+  const pendingCalibRef = useRef<{ u: number; v: number } | null>(null);
   const pointerMoveUVRef = useRef<{ u: number; v: number } | null>(null);
+  const pointerMoveScreenRef = useRef<{ x: number; y: number } | null>(null);
   const brushingRef = useRef(false);
 
   // Multi-touch pinch/pan tracking
@@ -205,6 +262,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   // Inline annotation label popover (replaces window.prompt)
   const [annotationDraft, setAnnotationDraft] = useState<PendingAnnotationDraft | null>(null);
   const [annotationText, setAnnotationText] = useState('');
+  const [calibDraft, setCalibDraft] = useState<PendingCalibrationDraft | null>(null);
+  const [calibMmInput, setCalibMmInput] = useState('');
 
   const gestureRef = useRef<{
     tool: ToolMode;
@@ -241,7 +300,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     pendingRoiRef.current = null;
     pendingPolyRef.current = [];
     pendingArrowRef.current = null;
+    pendingCobbRef.current = [];
+    pendingRecistRef.current = [];
+    pendingShutterRef.current = null;
+    pendingCalibRef.current = null;
     setAnnotationDraft(null);
+    setCalibDraft(null);
   }, [tool, roiShape, volume.id]);
 
   // Escape cancels in-progress measurement/polygon/annotation
@@ -253,7 +317,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         pendingRoiRef.current = null;
         pendingPolyRef.current = [];
         pendingArrowRef.current = null;
+        pendingCobbRef.current = [];
+        pendingRecistRef.current = [];
+        pendingShutterRef.current = null;
+        pendingCalibRef.current = null;
         setAnnotationDraft(null);
+        setCalibDraft(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -723,6 +792,302 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       }
     }
 
+    // Imported RTSTRUCT axial contours
+    if (plane === 'axial' && !hasOblique && importedRtRois.length > 0) {
+      for (const roi of importedRtRois) {
+        if (!roi.visible) continue;
+        for (const c of roi.contours) {
+          if (Math.abs(c.sliceZ - currentSliceIdx) > 0.5 || c.points.length < 2) continue;
+          ctx.save();
+          ctx.strokeStyle = roi.color || '#38BDF8';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          const first = imgToScreen(t, c.points[0].u, c.points[0].v);
+          ctx.moveTo(first.x, first.y);
+          for (let i = 1; i < c.points.length; i++) {
+            const pt = imgToScreen(t, c.points[i].u, c.points[i].v);
+            ctx.lineTo(pt.x, pt.y);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          ctx.fillStyle = roi.color || '#38BDF8';
+          ctx.globalAlpha = 0.14;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    // Burned-in PHI Shutter frames (pixels are already blackened on offscreen canvas)
+    if (tool === 'shutter') {
+      for (const sb of shutterBoxes) {
+        if (sb.view !== plane) continue;
+        if (!sb.applyAllSlices && sb.slice !== currentSliceIdx) continue;
+        const p1 = imgToScreen(t, sb.u1, sb.v1);
+        const p2 = imgToScreen(t, sb.u2, sb.v2);
+        const rx = Math.min(p1.x, p2.x);
+        const ry = Math.min(p1.y, p2.y);
+        const rw = Math.abs(p2.x - p1.x);
+        const rh = Math.abs(p2.y - p1.y);
+        ctx.save();
+        ctx.strokeStyle = '#FB7185';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.font = '600 9.5px "IBM Plex Mono", monospace';
+        ctx.fillStyle = '#FB7185';
+        ctx.textAlign = 'left';
+        ctx.fillText(sb.applyAllSlices ? 'PHI (todos)' : 'PHI', rx + 3, Math.max(12, ry + 11));
+        ctx.restore();
+      }
+    }
+    if (pendingShutterRef.current) {
+      const ps = pendingShutterRef.current;
+      const p1 = imgToScreen(t, ps.u1, ps.v1);
+      const p2 = imgToScreen(t, ps.u2, ps.v2);
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.abs(p2.x - p1.x);
+      const rh = Math.abs(p2.y - p1.y);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = '#FB7185';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
+
+    // Cobb Angle measurements (2 independent lines + acute angle badge)
+    for (const c of cobbAngles) {
+      if (c.view !== plane || c.slice !== currentSliceIdx) continue;
+      const a1 = imgToScreen(t, c.a1.u, c.a1.v);
+      const a2 = imgToScreen(t, c.a2.u, c.a2.v);
+      const b1 = imgToScreen(t, c.b1.u, c.b1.v);
+      const b2 = imgToScreen(t, c.b2.u, c.b2.v);
+      ctx.save();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(a1.x, a1.y);
+      ctx.lineTo(a2.x, a2.y);
+      ctx.moveTo(b1.x, b1.y);
+      ctx.lineTo(b2.x, b2.y);
+      ctx.stroke();
+
+      // Subtle dashed perpendicular guides from segment midpoints
+      const ma = { x: (a1.x + a2.x) / 2, y: (a1.y + a2.y) / 2 };
+      const mb = { x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2 };
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(ma.x, ma.y);
+      ctx.lineTo(mb.x, mb.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const pt of [a1, a2, b1, b2]) {
+        ctx.fillStyle = '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const lbl = `Cobb ${c.deg.toFixed(1)}°`;
+      const lx = (ma.x + mb.x) / 2;
+      const ly = (ma.y + mb.y) / 2;
+      const tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = 'rgba(7, 9, 13, 0.86)';
+      ctx.fillRect(lx - tw / 2 - 5, ly - 10, tw + 10, 17);
+      ctx.fillStyle = '#38BDF8';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, lx, ly + 2);
+      ctx.restore();
+    }
+    if (pendingCobbRef.current.length > 0) {
+      const pts = pendingCobbRef.current;
+      const cur = pointerMoveUVRef.current;
+      ctx.save();
+      ctx.strokeStyle = '#38BDF8';
+      ctx.fillStyle = '#38BDF8';
+      ctx.lineWidth = 1.6;
+      const sPts = pts.map((p) => imgToScreen(t, p.u, p.v));
+      if (sPts.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(sPts[0].x, sPts[0].y);
+        ctx.lineTo(sPts[1].x, sPts[1].y);
+        ctx.stroke();
+      }
+      if (cur) {
+        const sc = imgToScreen(t, cur.u, cur.v);
+        ctx.setLineDash([4, 3]);
+        if (sPts.length === 1) {
+          ctx.beginPath();
+          ctx.moveTo(sPts[0].x, sPts[0].y);
+          ctx.lineTo(sc.x, sc.y);
+          ctx.stroke();
+        } else if (sPts.length === 3) {
+          ctx.beginPath();
+          ctx.moveTo(sPts[2].x, sPts[2].y);
+          ctx.lineTo(sc.x, sc.y);
+          ctx.stroke();
+          const deg = computeCobbAngleDeg(pts[0], pts[1], pts[2], cur, dims.su, dims.sv);
+          const lbl = `Cobb ${deg.toFixed(1)}°`;
+          const tw = ctx.measureText(lbl).width;
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(7,9,13,0.84)';
+          ctx.fillRect(sc.x + 8, sc.y - 16, tw + 8, 16);
+          ctx.fillStyle = '#38BDF8';
+          ctx.textAlign = 'left';
+          ctx.fillText(lbl, sc.x + 12, sc.y - 4);
+        }
+      }
+      for (const sp of sPts) {
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // RECIST bidirectional orthogonal measurements
+    for (const r of recistMeasures) {
+      if (r.view !== plane || r.slice !== currentSliceIdx) continue;
+      const l1 = imgToScreen(t, r.l1.u, r.l1.v);
+      const l2 = imgToScreen(t, r.l2.u, r.l2.v);
+      const s1 = imgToScreen(t, r.s1.u, r.s1.v);
+      const s2 = imgToScreen(t, r.s2.u, r.s2.v);
+      ctx.save();
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(l1.x, l1.y);
+      ctx.lineTo(l2.x, l2.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#22D3EE';
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.moveTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.stroke();
+
+      for (const pt of [l1, l2]) {
+        ctx.fillStyle = '#34D399';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const pt of [s1, s2]) {
+        ctx.fillStyle = '#22D3EE';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const lbl = `${r.longMm.toFixed(1)} × ${r.shortMm.toFixed(1)} mm`;
+      const mx = (l1.x + l2.x) / 2;
+      const my = Math.min(l1.y, l2.y, s1.y, s2.y) - 10;
+      const tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = 'rgba(7, 9, 13, 0.86)';
+      ctx.fillRect(mx - tw / 2 - 5, my - 11, tw + 10, 17);
+      ctx.fillStyle = '#34D399';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, mx, my + 1.5);
+      ctx.restore();
+    }
+    if (pendingRecistRef.current.length > 0) {
+      const pts = pendingRecistRef.current;
+      const cur = pointerMoveUVRef.current;
+      ctx.save();
+      const s0 = imgToScreen(t, pts[0].u, pts[0].v);
+      if (pts.length === 1 && cur) {
+        const sc = imgToScreen(t, cur.u, cur.v);
+        ctx.strokeStyle = '#34D399';
+        ctx.lineWidth = 1.7;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(s0.x, s0.y);
+        ctx.lineTo(sc.x, sc.y);
+        ctx.stroke();
+        const mm = Math.hypot((cur.u - pts[0].u) * dims.su, (cur.v - pts[0].v) * dims.sv);
+        const lbl = `L: ${mm.toFixed(1)} mm`;
+        const tw = ctx.measureText(lbl).width;
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(7,9,13,0.84)';
+        ctx.fillRect(sc.x + 8, sc.y - 16, tw + 8, 16);
+        ctx.fillStyle = '#34D399';
+        ctx.textAlign = 'left';
+        ctx.fillText(lbl, sc.x + 12, sc.y - 4);
+      } else if (pts.length === 2) {
+        const s1 = imgToScreen(t, pts[1].u, pts[1].v);
+        ctx.strokeStyle = '#34D399';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(s0.x, s0.y);
+        ctx.lineTo(s1.x, s1.y);
+        ctx.stroke();
+        if (cur) {
+          const ortho = computeOrthogonalRecistAxes(pts[0], pts[1], cur, dims.su, dims.sv);
+          const pA = imgToScreen(t, ortho.s1.u, ortho.s1.v);
+          const pB = imgToScreen(t, ortho.s2.u, ortho.s2.v);
+          ctx.strokeStyle = '#22D3EE';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(pA.x, pA.y);
+          ctx.lineTo(pB.x, pB.y);
+          ctx.stroke();
+          const lbl = `${ortho.longMm.toFixed(1)} × ${ortho.shortMm.toFixed(1)} mm`;
+          const tw = ctx.measureText(lbl).width;
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(7,9,13,0.86)';
+          ctx.fillRect(pB.x + 8, pB.y - 16, tw + 8, 16);
+          ctx.fillStyle = '#22D3EE';
+          ctx.textAlign = 'left';
+          ctx.fillText(lbl, pB.x + 12, pB.y - 4);
+        }
+      }
+      ctx.fillStyle = '#34D399';
+      ctx.beginPath();
+      ctx.arc(s0.x, s0.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Manual spatial calibration draft line
+    if (pendingCalibRef.current) {
+      const a = imgToScreen(t, pendingCalibRef.current.u, pendingCalibRef.current.v);
+      ctx.save();
+      ctx.fillStyle = '#A78BFA';
+      ctx.strokeStyle = '#A78BFA';
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (pointerMoveUVRef.current) {
+        const b = imgToScreen(t, pointerMoveUVRef.current.u, pointerMoveUVRef.current.v);
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        const mm = Math.hypot(
+          (pointerMoveUVRef.current.u - pendingCalibRef.current.u) * dims.su,
+          (pointerMoveUVRef.current.v - pendingCalibRef.current.v) * dims.sv
+        );
+        const lbl = `Ref: ${mm.toFixed(1)} mm`;
+        const tw = ctx.measureText(lbl).width;
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(7,9,13,0.86)';
+        ctx.fillRect(b.x + 8, b.y - 16, tw + 8, 16);
+        ctx.fillStyle = '#A78BFA';
+        ctx.textAlign = 'left';
+        ctx.fillText(lbl, b.x + 12, b.y - 4);
+      }
+      ctx.restore();
+    }
+
     // Live manual brush / eraser cursor preview
     if ((tool === 'brush' || tool === 'eraser') && pointerMoveUVRef.current) {
       const cur = imgToScreen(t, pointerMoveUVRef.current.u, pointerMoveUVRef.current.v);
@@ -776,24 +1141,108 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         }
       }
     }
+
+    // Floating circular Magnifying Glass lens (Weasis-style interactive loupe)
+    if (tool === 'magnifier' && pointerMoveScreenRef.current && imgCanvasRef.current) {
+      const sp = pointerMoveScreenRef.current;
+      const lensR = Math.min(82, Math.max(54, Math.min(w, h) * 0.2));
+      const mag = Math.max(1.5, Math.min(6, magnifierZoom));
+      const srcImg = imgCanvasRef.current;
+      const srcW = (lensR * 2 * dpr) / mag;
+      const srcH = (lensR * 2 * dpr) / mag;
+      const sx = sp.x * dpr - srcW / 2;
+      const sy = sp.y * dpr - srcH / 2;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, lensR, 0, Math.PI * 2);
+      ctx.fillStyle = '#000000';
+      ctx.fill();
+      ctx.clip();
+      ctx.imageSmoothingEnabled = interpolation === 'linear';
+      ctx.drawImage(srcImg, sx, sy, srcW, srcH, sp.x - lensR, sp.y - lensR, lensR * 2, lensR * 2);
+
+      // Precision center reticle
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - 9, sp.y);
+      ctx.lineTo(sp.x - 2, sp.y);
+      ctx.moveTo(sp.x + 2, sp.y);
+      ctx.lineTo(sp.x + 9, sp.y);
+      ctx.moveTo(sp.x, sp.y - 9);
+      ctx.lineTo(sp.x, sp.y - 2);
+      ctx.moveTo(sp.x, sp.y + 2);
+      ctx.lineTo(sp.x, sp.y + 9);
+      ctx.stroke();
+      ctx.restore();
+
+      // Double crisp ring border
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, lensR, 0, Math.PI * 2);
+      ctx.strokeStyle = '#FBFAF6';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, lensR + 1.5, 0, Math.PI * 2);
+      ctx.strokeStyle = '#24406F';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Zoom + HU/SUV readout pill below lens
+      let badge = `${mag.toFixed(1).replace(/\.0$/, '')}×`;
+      if (pointerMoveUVRef.current) {
+        const uu = Math.round(pointerMoveUVRef.current.u);
+        const vv = Math.round(pointerMoveUVRef.current.v);
+        if (uu >= 0 && uu < dims.w && vv >= 0 && vv < dims.h) {
+          const val = sliceHURef.current[vv * dims.w + uu] ?? 0;
+          if (volume.meta.modality === 'PT' && petSuvParams) {
+            const suv = computePetSuvBw(val, petSuvParams);
+            badge += suv ? ` · SUV ${suv.suvBw.toFixed(2)}` : ` · ${Math.round(val)}`;
+          } else {
+            badge += ` · ${Math.round(val)} ${volume.meta.modality === 'CT' ? 'HU' : ''}`;
+          }
+        }
+      }
+      ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+      const tw = ctx.measureText(badge).width;
+      const by = sp.y + lensR + 18 < h - 4 ? sp.y + lensR + 4 : sp.y - lensR - 20;
+      ctx.fillStyle = 'rgba(25, 28, 36, 0.9)';
+      ctx.fillRect(sp.x - tw / 2 - 6, by, tw + 12, 16);
+      ctx.fillStyle = '#FBFAF6';
+      ctx.textAlign = 'center';
+      ctx.fillText(badge, sp.x, by + 11.5);
+      ctx.restore();
+    }
   }, [
     angles,
     applyCircleBox,
     brushRadiusMm,
+    cobbAngles,
     currentSliceIdx,
+    dims.h,
     dims.su,
     dims.sv,
+    dims.w,
+    hasOblique,
     hasPhysicalSpacing,
     imgToScreen,
+    importedRtRois,
+    interpolation,
     lengths,
+    magnifierZoom,
     meta.color,
     obliqueDeg,
+    petSuvParams,
     plane,
     probes,
+    recistMeasures,
     roiShape,
     rois,
     showCrosshairs,
     showOverlays,
+    shutterBoxes,
     textAnnotations,
     tool,
     ureterTrack,
@@ -879,15 +1328,40 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     const lut = get2DColorLut(colormap, effectiveInvert);
     const lut32 = new Uint32Array(lut.buffer, lut.byteOffset, 256);
 
-    const low = wl - ww / 2;
-    const invRange = 255 / Math.max(1, ww);
+    const safeW = Math.max(1, ww);
     const len = sliceHU.length;
 
-    for (let i = 0; i < len; i++) {
-      let idx = ((sliceHU[i] - low) * invRange) | 0;
-      if (idx < 0) idx = 0;
-      else if (idx > 255) idx = 255;
-      pixels32[i] = lut32[idx];
+    if (lutShape === 'linear') {
+      const low = wl - safeW / 2;
+      const invRange = 255 / safeW;
+      for (let i = 0; i < len; i++) {
+        let idx = ((sliceHU[i] - low) * invRange) | 0;
+        if (idx < 0) idx = 0;
+        else if (idx > 255) idx = 255;
+        pixels32[i] = lut32[idx];
+      }
+    } else {
+      // Fast 2048-entry precomputed LUT for sigmoid / logarithmic / exponential VOI LUT curves
+      const LUT_SIZE = 2048;
+      const spanMin = lutShape === 'sigmoid' ? wl - safeW * 2.5 : wl - safeW * 0.5;
+      const spanMax = lutShape === 'sigmoid' ? wl + safeW * 2.5 : wl + safeW * 0.5;
+      const span = Math.max(1, spanMax - spanMin);
+      const curveLut32 = new Uint32Array(LUT_SIZE);
+      for (let k = 0; k < LUT_SIZE; k++) {
+        const sampleVal = spanMin + (k / (LUT_SIZE - 1)) * span;
+        const norm = applyVoiLutNormalized(sampleVal, safeW, wl, lutShape);
+        let idx = (norm * 255 + 0.5) | 0;
+        if (idx < 0) idx = 0;
+        else if (idx > 255) idx = 255;
+        curveLut32[k] = lut32[idx];
+      }
+      const scale = (LUT_SIZE - 1) / span;
+      for (let i = 0; i < len; i++) {
+        let k = ((sliceHU[i] - spanMin) * scale) | 0;
+        if (k < 0) k = 0;
+        else if (k >= LUT_SIZE) k = LUT_SIZE - 1;
+        pixels32[i] = curveLut32[k];
+      }
     }
 
     if (
@@ -1039,6 +1513,24 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     }
 
     offCtx.putImageData(imgData, 0, 0);
+
+    // Bake burned-in PHI shutter blackout straight into the offscreen image canvas
+    // so rotation, flip, magnifying glass, and PNG/JPEG captures automatically hide PHI.
+    if (shutterBoxes.length > 0) {
+      offCtx.fillStyle = '#000000';
+      for (const sb of shutterBoxes) {
+        if (sb.view !== plane) continue;
+        if (!sb.applyAllSlices && sb.slice !== currentSliceIdx) continue;
+        const x1 = Math.max(0, Math.floor(Math.min(sb.u1, sb.u2)));
+        const y1 = Math.max(0, Math.floor(Math.min(sb.v1, sb.v2)));
+        const x2 = Math.min(dims.w, Math.ceil(Math.max(sb.u1, sb.u2)));
+        const y2 = Math.min(dims.h, Math.ceil(Math.max(sb.v1, sb.v2)));
+        if (x2 > x1 && y2 > y1) {
+          offCtx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        }
+      }
+    }
+
     blitImageToScreen();
   }, [
     blitImageToScreen,
@@ -1049,11 +1541,13 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     effectiveInvert,
     hasOblique,
     isolatedSegId,
+    lutShape,
     plane,
     segMask,
     segMaskVersion,
     segments,
     showSegOverlay2D,
+    shutterBoxes,
     volume.id,
     volume.nx,
     volume.ny,
@@ -1184,8 +1678,18 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     onTransformChange(plane, { ...transform, zoom: 1, panX: 0, panY: 0 });
   };
 
+  const commitCalibDraft = useCallback(() => {
+    if (!calibDraft) return;
+    const realMm = Number.parseFloat(calibMmInput.replace(',', '.'));
+    if (Number.isFinite(realMm) && realMm > 0.1 && calibDraft.measuredMm > 0.05) {
+      onCalibrateLine?.(calibDraft.measuredMm, realMm);
+    }
+    setCalibDraft(null);
+    setCalibMmInput('');
+  }, [calibDraft, calibMmInput, onCalibrateLine]);
+
   const handlePointerDown = (ev: React.PointerEvent<HTMLDivElement>) => {
-    if (annotationDraft) return;
+    if (annotationDraft || calibDraft) return;
     onActivate(plane);
     const body = bodyRef.current;
     const t = fitRef.current;
@@ -1329,6 +1833,76 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           screenY: Math.max(12, Math.min(rect.height - 76, py))
         });
       }
+    } else if (activeTool === 'cobb') {
+      const u = Math.max(0, Math.min(dims.w - 1, Math.round(img.u)));
+      const v = Math.max(0, Math.min(dims.h - 1, Math.round(img.v)));
+      const pts = pendingCobbRef.current;
+      pts.push({ u, v });
+      if (pts.length === 4) {
+        const [a1, a2, b1, b2] = pts;
+        const deg = computeCobbAngleDeg(a1, a2, b1, b2, dims.su, dims.sv);
+        onAddCobb?.({
+          view: plane,
+          slice: currentSliceIdx,
+          obliqueDeg: hasOblique ? obliqueDeg : undefined,
+          obliqueTiltDeg: hasOblique ? obliqueTiltDeg : undefined,
+          a1,
+          a2,
+          b1,
+          b2,
+          deg
+        });
+        pendingCobbRef.current = [];
+      }
+      drawOverlay();
+    } else if (activeTool === 'recist') {
+      const u = Math.max(0, Math.min(dims.w - 1, img.u));
+      const v = Math.max(0, Math.min(dims.h - 1, img.v));
+      const pts = pendingRecistRef.current;
+      pts.push({ u, v });
+      if (pts.length === 3) {
+        const [l1, l2, p] = pts;
+        const ortho = computeOrthogonalRecistAxes(l1, l2, p, dims.su, dims.sv);
+        if (ortho.longMm > 0.2) {
+          onAddRecist?.({
+            view: plane,
+            slice: currentSliceIdx,
+            obliqueDeg: hasOblique ? obliqueDeg : undefined,
+            obliqueTiltDeg: hasOblique ? obliqueTiltDeg : undefined,
+            l1,
+            l2,
+            longMm: ortho.longMm,
+            s1: ortho.s1,
+            s2: ortho.s2,
+            shortMm: ortho.shortMm
+          });
+        }
+        pendingRecistRef.current = [];
+      }
+      drawOverlay();
+    } else if (activeTool === 'shutter') {
+      pendingShutterRef.current = { u1: img.u, v1: img.v, u2: img.u, v2: img.v };
+      drawOverlay();
+    } else if (activeTool === 'calibrate') {
+      const u = Math.max(0, Math.min(dims.w - 1, img.u));
+      const v = Math.max(0, Math.min(dims.h - 1, img.v));
+      if (!pendingCalibRef.current) {
+        pendingCalibRef.current = { u, v };
+        drawOverlay();
+      } else {
+        const p = pendingCalibRef.current;
+        pendingCalibRef.current = null;
+        const measuredMm = Math.hypot((u - p.u) * dims.su, (v - p.v) * dims.sv);
+        if (measuredMm > 0.2) {
+          setCalibMmInput(measuredMm.toFixed(1));
+          setCalibDraft({
+            measuredMm,
+            screenX: Math.max(12, Math.min(rect.width - 210, px)),
+            screenY: Math.max(12, Math.min(rect.height - 96, py))
+          });
+        }
+        drawOverlay();
+      }
     }
   };
 
@@ -1361,6 +1935,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
     const img = screenToImg(t, px, py);
     pointerMoveUVRef.current = img;
+    pointerMoveScreenRef.current = { x: px, y: py };
 
     const u = Math.round(img.u);
     const v = Math.round(img.v);
@@ -1375,7 +1950,11 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     if (
       (tool === 'measure' && pendingMeasureRef.current) ||
       (tool === 'angle' && pendingAngleRef.current.length > 0) ||
+      (tool === 'cobb' && pendingCobbRef.current.length > 0) ||
+      (tool === 'recist' && pendingRecistRef.current.length > 0) ||
+      (tool === 'calibrate' && pendingCalibRef.current) ||
       (tool === 'roi' && roiShape === 'polygon' && pendingPolyRef.current.length > 0) ||
+      tool === 'magnifier' ||
       tool === 'brush' ||
       tool === 'eraser'
     ) {
@@ -1389,6 +1968,13 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
     const g = gestureRef.current;
     if (!g) return;
+
+    if (g.tool === 'shutter' && pendingShutterRef.current) {
+      pendingShutterRef.current.u2 = img.u;
+      pendingShutterRef.current.v2 = img.v;
+      drawOverlay();
+      return;
+    }
 
     if (g.tool === 'roi' && pendingRoiRef.current) {
       pendingRoiRef.current.u2 = img.u;
@@ -1502,6 +2088,23 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       drawOverlay();
     }
 
+    if (g && g.tool === 'shutter' && pendingShutterRef.current) {
+      const ps = pendingShutterRef.current;
+      pendingShutterRef.current = null;
+      if (Math.abs(ps.u2 - ps.u1) > 2 && Math.abs(ps.v2 - ps.v1) > 2) {
+        onAddShutter?.({
+          view: plane,
+          applyAllSlices: shutterAllSlices,
+          slice: currentSliceIdx,
+          u1: Math.min(ps.u1, ps.u2),
+          v1: Math.min(ps.v1, ps.v2),
+          u2: Math.max(ps.u1, ps.u2),
+          v2: Math.max(ps.v1, ps.v2)
+        });
+      }
+      drawOverlay();
+    }
+
     gestureRef.current = null;
   };
 
@@ -1542,9 +2145,47 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         >
           {meta.title}
         </span>
+        {lutShape !== 'linear' && (
+          <span
+            title={`Curva VOI LUT activa: ${lutShape}`}
+            className="px-1 py-0.2 rounded bg-[#24406F]/12 text-[#24406F] font-mono text-[10px] font-bold uppercase"
+          >
+            {lutShape === 'sigmoid' ? 'SIG' : lutShape === 'logarithmic' ? 'LOG' : 'EXP'}
+          </span>
+        )}
+        {isCalibrated && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onResetCalibration?.();
+            }}
+            title="Calibración manual activa — clic para restaurar PixelSpacing original"
+            className="px-1 py-0.2 rounded bg-violet-100 text-violet-800 border border-violet-300 font-mono text-[10px] font-semibold hover:bg-violet-200 transition-colors"
+          >
+            Cal.×
+          </button>
+        )}
         <span className="font-mono text-[13px] text-[#6A6E78] ml-auto truncate">
           {currentSliceIdx + 1}/{dims.maxSlice + 1} · {slicePosMm.toFixed(1)} mm{projTag}
         </span>
+        {onToggleKeyImage && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleKeyImage(plane, currentSliceIdx);
+            }}
+            title={isKeyImage ? 'Quitar de imágenes clave (KOS)' : 'Marcar como imagen clave (KOS)'}
+            className={`p-1 rounded border transition-colors ${
+              isKeyImage
+                ? 'border-amber-500/70 bg-amber-100 text-amber-700'
+                : 'border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-amber-600'
+            }`}
+          >
+            <Star className={`w-3 h-3 ${isKeyImage ? 'fill-amber-500' : ''}`} />
+          </button>
+        )}
         <button
           type="button"
           onClick={handleFitScreen}
@@ -1608,7 +2249,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       <div
         ref={bodyRef}
         className={`relative flex-1 min-h-0 overflow-hidden touch-none select-none bg-black ${
-          tool === 'brush' || tool === 'eraser' ? 'cursor-none' : 'cursor-crosshair'
+          tool === 'brush' || tool === 'eraser' || tool === 'magnifier' ? 'cursor-none' : 'cursor-crosshair'
         }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -1616,8 +2257,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         onPointerCancel={endGesture}
         onPointerLeave={() => {
           pointerMoveUVRef.current = null;
+          pointerMoveScreenRef.current = null;
           setHoverVoxelInfo(null);
-          if (tool === 'brush' || tool === 'eraser') drawOverlay();
+          if (tool === 'brush' || tool === 'eraser' || tool === 'magnifier') drawOverlay();
         }}
         onWheel={handleWheel}
         onDoubleClick={(e) => {
@@ -1678,6 +2320,56 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           </div>
         )}
 
+        {calibDraft && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left: calibDraft.screenX, top: calibDraft.screenY }}
+            className="absolute z-20 w-52 rounded border border-[#C4BDAF] bg-[#F6F3EC]/95 p-2.5 shadow-xl"
+          >
+            <div className="text-[12px] font-semibold text-[#24406F] mb-0.5">
+              Calibración manual (mm)
+            </div>
+            <div className="text-[11px] text-[#6A6E78] mb-1.5">
+              Medido actual: {calibDraft.measuredMm.toFixed(1)} mm
+            </div>
+            <input
+              type="number"
+              step="0.1"
+              min="0.2"
+              autoFocus
+              value={calibMmInput}
+              onChange={(e) => setCalibMmInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitCalibDraft();
+                } else if (e.key === 'Escape') {
+                  setCalibDraft(null);
+                }
+              }}
+              placeholder="Longitud real en mm"
+              className="w-full px-2 py-1 rounded bg-[#F3F0E8] border border-[#D2CCBE] text-[13px] font-mono text-[#191C24] focus:outline-none focus:border-[#24406F]"
+            />
+            <div className="flex justify-end gap-1 mt-2">
+              <button
+                type="button"
+                onClick={() => setCalibDraft(null)}
+                className="px-2 py-0.5 text-[12px] text-[#6A6E78] hover:text-[#191C24]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={commitCalibDraft}
+                className="px-2 py-0.5 rounded bg-[#24406F] text-[12px] font-medium text-[#FBFAF6] hover:bg-[#2E4F80]"
+              >
+                Calibrar
+              </button>
+            </div>
+          </div>
+        )}
+
         {showOverlays && (
           <>
             <span className="pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 font-mono text-[13px] font-semibold text-white/75 drop-shadow">
@@ -1696,11 +2388,17 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             <div className="pointer-events-none absolute left-2 bottom-1.5 font-mono text-[12px] leading-tight text-white/70 drop-shadow">
               <div>
                 WW {Math.round(ww)} · WL {Math.round(wl)}
+                {lutShape !== 'linear' ? ` · ${lutShape.slice(0, 3).toUpperCase()}` : ''}
                 {isMonochrome1 ? ' · M1' : ''}
+                {volume.meta.modality === 'PT' && petSuvParams
+                  ? petSuvParams.isEstimated
+                    ? ' · SUV(est.)'
+                    : ' · SUVbw'
+                  : ''}
               </div>
               <div>
                 {dims.w}×{dims.h} · {dims.su.toFixed(2)}mm
-                {!hasPhysicalSpacing ? ' (sin cal.)' : ''}
+                {isCalibrated ? ' (cal. manual)' : !hasPhysicalSpacing ? ' (sin cal.)' : ''}
                 {volume.geometry?.irregularSpacing ? ' · ΔZ irreg.' : ''}
               </div>
             </div>

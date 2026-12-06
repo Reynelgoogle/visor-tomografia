@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-06 — Módulos avanzados estilo Weasis y gestor multiventana (MDI)
+
+- **Decodificadores DICOM reales (carga diferida)**: integración de OpenJPEG (`@cornerstonejs/codec-openjpeg`) para **JPEG 2000** (`1.2.840.10008.1.2.4.90/.91/.92/.93`) y CharLS (`@cornerstonejs/codec-charls`) para **JPEG-LS** (`1.2.840.10008.1.2.4.80/.81`), con respaldo automático en JS puro compatible con `file://` (Tauri portable) y Node.
+- **Gestor multiventana y pestañas de estudios**: barra superior de estudios abiertos (`StudyWorkspaceBar`) y área multipanel (`MultiWindowGrid`) con apertura simultánea de varios estudios (`+ Nuevo estudio` / menú **Ventanas**), modos **Pestaña**, **Mosaico 1×2**, **Cuadrícula 2×2** y **Subventanas flotantes arrastrables y redimensionables (MDI)**, cascada automática y **scroll sincronizado** entre estudios.
+- **Lectores DICOM acompañantes (`dicomCompanionReader.ts`)**: auto-detección e importación de `SEG` (binario/fraccional), `SR` (árbol recursivo `ContentSequence`), `RTSTRUCT` (superposición 2D y rasterización a máscara 3D editable), `GSPS` (ventana, polaridad, gráficos y texto) y `KOS` (lectura y escritura `Key Object Selection`).
+- **Exportador ZIP + `DICOMDIR` real (`dicomPackageExporter.ts`)**: exportación anonimizada de serie o estudio completo con índice `DICOMDIR` estándar `(0004,1220)`, grabación opcional de *shutters* negros directamente en los píxeles exportados y `ANNOTATIONS.xml`.
+- **Herramientas clínicas 2D y 3D**: curvas **VOI LUT no lineales** (`linear`, `sigmoid` PS3.3 C.11.2.1.3.1, `logarithmic`, `exponential`), **lupa circular interactiva** (`2×–4×`), **ángulo de Cobb**, **RECIST bidimensional perpendicular**, **calibración espacial manual (`mm`)**, **ocultación de texto quemado (*shutters* PHI)**, **imágenes clave (KOS)** con estrella en cabecera y **corte 3D por planos MPR (*Crosshair Cut*)** (`axial`/`coronal`/`sagital`/`octant` + invertir lado).
+- **Cine 4D / multifase, PET SUVbw, Dicomizer y XML seguro**: modal `WeasisToolsModal` con reproducción 4D sincronizada, cálculo real de `SUVbw` con corrección de decaimiento (aviso *estimado* ante ajuste manual), conversión de `PNG`/`JPEG` → DICOM SC y `PDF` → Encapsulated PDF DICOM (`1.2.840.10008.5.1.4.1.1.104.1`), e importación/exportación XML inmune a XXE/DTD.
+
 ## 2026-12-05 — Evolución integral de estación DICOM (Fases 1–7)
 
 ### Fase 1 · Biblioteca local, sesión y Hanging Protocols

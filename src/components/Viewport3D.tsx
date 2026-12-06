@@ -13,6 +13,7 @@ import {
 import type {
   Camera3DState,
   ClipBox,
+  MprCut3DMode,
   SegmentItem,
   Settings3D,
   Tool3DMode,
@@ -63,6 +64,10 @@ interface Viewport3DProps {
   onRestoreSculpt: () => void;
   onDisable3D: () => void;
   registerCapture?: (fn: (() => string | null) | null) => void;
+  mprCutMode?: MprCut3DMode;
+  mprCutFlip?: boolean;
+  onMprCutModeChange?: (mode: MprCut3DMode) => void;
+  onMprCutFlipToggle?: () => void;
 }
 
 const VERTEX_SHADER = `#version 300 es
@@ -588,7 +593,11 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   onUndoSculpt,
   onRestoreSculpt,
   onDisable3D,
-  registerCapture
+  registerCapture,
+  mprCutMode = 'none',
+  mprCutFlip = false,
+  onMprCutModeChange,
+  onMprCutFlipToggle
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1542,6 +1551,45 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
           >
             Restaurar
           </button>
+        )}
+
+        {onMprCutModeChange && (
+          <>
+            <div className="h-3.5 w-px bg-[#E4E0D5] mx-0.5 shrink-0" />
+            <label className="inline-flex items-center gap-1 text-[11.5px] text-[#6A6E78] shrink-0">
+              <span>Corte MPR:</span>
+              <select
+                value={mprCutMode}
+                onChange={(e) => onMprCutModeChange(e.target.value as MprCut3DMode)}
+                title="Recorta el volumen 3D dinámicamente siguiendo el cursor MPR"
+                className={`px-1.5 py-0.5 rounded border text-[11.5px] font-medium focus:outline-none ${
+                  mprCutMode !== 'none'
+                    ? 'bg-[#24406F]/15 border-[#24406F]/60 text-[#24406F]'
+                    : 'bg-[#F0EDE5]/70 border-[#DEDAD0] text-[#3A3D45]'
+                }`}
+              >
+                <option value="none">Libre</option>
+                <option value="axial">Axial</option>
+                <option value="coronal">Coronal</option>
+                <option value="sagital">Sagital</option>
+                <option value="octant">Octante</option>
+              </select>
+            </label>
+            {mprCutMode !== 'none' && onMprCutFlipToggle && (
+              <button
+                type="button"
+                onClick={onMprCutFlipToggle}
+                title="Invertir lado recortado del plano MPR"
+                className={`px-1.5 py-0.5 rounded text-[11.5px] font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  mprCutFlip
+                    ? 'bg-[#24406F] border-[#24406F] text-[#FBFAF6]'
+                    : 'bg-[#F0EDE5]/70 border-[#DEDAD0] text-[#3A3D45] hover:border-[#24406F]/50'
+                }`}
+              >
+                Inv.
+              </button>
+            )}
+          </>
         )}
 
         <button

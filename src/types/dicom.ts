@@ -6,14 +6,23 @@ export type ToolMode =
   | 'window'
   | 'measure'
   | 'angle'
+  | 'cobb'
+  | 'recist'
   | 'roi'
   | 'probe'
   | 'annotate'
+  | 'magnifier'
+  | 'shutter'
+  | 'calibrate'
   | 'segment'
   | 'brush'
   | 'eraser'
   | 'pan'
   | 'zoom';
+
+export type VoiLutShape = 'linear' | 'sigmoid' | 'logarithmic' | 'exponential';
+export type MprCut3DMode = 'none' | 'axial' | 'coronal' | 'sagital' | 'octant';
+export type WindowArrangementMode = 'tabs' | 'tile-1x2' | 'tile-2x2' | 'floating';
 
 export type RoiShape = 'ellipse' | 'rect' | 'circle' | 'polygon';
 export type AnnotationKind = 'arrow' | 'text' | 'marker';
@@ -889,4 +898,171 @@ export interface AiQuantPluginV1 {
     metrics?: Record<string, number | string>;
   }>;
 }
+
+/* ======= Weasis-Inspired Extensions & Multi-Study Windowing ======= */
+
+export interface CobbAngleMeasurement {
+  id: number;
+  view: Plane2D;
+  slice: number;
+  obliqueDeg?: number;
+  obliqueTiltDeg?: number;
+  /** First reference segment (upper endplate) */
+  a1: { u: number; v: number };
+  a2: { u: number; v: number };
+  /** Second reference segment (lower endplate) */
+  b1: { u: number; v: number };
+  b2: { u: number; v: number };
+  deg: number;
+  label?: string;
+}
+
+export interface RecistMeasurement {
+  id: number;
+  view: Plane2D;
+  slice: number;
+  obliqueDeg?: number;
+  obliqueTiltDeg?: number;
+  /** Primary long axis */
+  l1: { u: number; v: number };
+  l2: { u: number; v: number };
+  longMm: number;
+  /** Orthogonal short axis */
+  s1: { u: number; v: number };
+  s2: { u: number; v: number };
+  shortMm: number;
+  label?: string;
+}
+
+export interface ShutterBox {
+  id: number;
+  view: Plane2D;
+  /** If true, masks across ALL slices of this plane (ideal for burned-in headers/watermarks) */
+  applyAllSlices: boolean;
+  slice: number;
+  u1: number;
+  v1: number;
+  u2: number;
+  v2: number;
+  label?: string;
+}
+
+export interface KeyImageItem {
+  id: string;
+  seriesUid: string;
+  view: Plane2D;
+  slice: number;
+  sopInstanceUid?: string;
+  ww: number;
+  wl: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface ImportedSrNode {
+  relationshipType: string;
+  valueType: string;
+  conceptName: string;
+  value: string;
+  unit?: string;
+  children: ImportedSrNode[];
+}
+
+export interface ImportedSrDocument {
+  id: string;
+  sopInstanceUid: string;
+  title: string;
+  patientName: string;
+  studyDate: string;
+  modality: string;
+  completionFlag?: string;
+  verificationFlag?: string;
+  nodes: ImportedSrNode[];
+}
+
+export interface ImportedRtContourSlice {
+  sliceZ: number;
+  /** Voxel coordinates (u = x, v = y) in axial plane */
+  points: Array<{ u: number; v: number }>;
+}
+
+export interface ImportedRtRoi {
+  id: string;
+  roiNumber: number;
+  name: string;
+  color: string;
+  visible: boolean;
+  contours: ImportedRtContourSlice[];
+}
+
+export interface PetSuvParams {
+  patientWeightKg: number | null;
+  injectedDoseBq: number | null;
+  halfLifeSec: number | null;
+  injectionTimeSec: number | null;
+  scanTimeSec: number | null;
+  units: string;
+  isEstimated: boolean;
+}
+
+export interface SpatialCalibration {
+  originalSpx: number;
+  originalSpy: number;
+  factor: number;
+  referenceMm: number;
+}
+
+export interface FloatingWindowRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  zIndex: number;
+}
+
+export interface StudyWindowSnapshot {
+  id: string;
+  title: string;
+  subtitle: string;
+  modality: string;
+  loadedSeries: LoadedSeries[];
+  activeSeriesUid: string | null;
+  compareSeriesUid: string | null;
+  fusionSeriesUid: string;
+  volume: VolumeData;
+  pos: { x: number; y: number; z: number };
+  ww: number;
+  wl: number;
+  lutShape: VoiLutShape;
+  invert: boolean;
+  colormap: ColorMapId;
+  projMode: MprProjectionMode;
+  slabMm: number;
+  obliqueDeg: number;
+  obliqueTiltDeg: number;
+  layout: LayoutMode;
+  enabled3D: boolean;
+  activeView: ViewName;
+  lengths: LengthMeasurement[];
+  angles: AngleMeasurement[];
+  cobbAngles: CobbAngleMeasurement[];
+  recistMeasures: RecistMeasurement[];
+  rois: RoiMeasurement[];
+  probes: HuProbe[];
+  textAnnotations: TextAnnotation[];
+  shutterBoxes: ShutterBox[];
+  keyImages: KeyImageItem[];
+  segments: SegmentItem[];
+  maskData: Uint8Array | null;
+  importedSrDocs: ImportedSrDocument[];
+  importedRtRois: ImportedRtRoi[];
+  calibration: SpatialCalibration | null;
+  measurements3D: Measurement3D[];
+  aiFindings: AiInferenceFinding[];
+  /** Individual floating MDI geometry */
+  floatingRect?: FloatingWindowRect;
+  /** Quick plane selection when rendered inside multi-window tile/floating view */
+  tilePlane?: Plane2D;
+}
+
 
