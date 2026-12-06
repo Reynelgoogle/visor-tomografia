@@ -347,98 +347,6 @@ export interface ComparisonDeltaEntry {
   notes: string;
 }
 
-/* ======= Phase 5: Urology Clinical Module ======= */
-
-export type Laterality = 'Derecho' | 'Izquierdo' | 'Bilateral' | 'Línea media';
-
-export type StoneLocation =
-  | 'Cáliz superior'
-  | 'Cáliz medio'
-  | 'Cáliz inferior'
-  | 'Pelvis renal'
-  | 'Unión pieloureteral (UPU)'
-  | 'Uréter proximal'
-  | 'Uréter medio'
-  | 'Uréter distal'
-  | 'Unión ureterovesical (UUV)'
-  | 'Vejiga';
-
-export type HydronephrosisGrade = 'Ausente' | 'Grado I (leve)' | 'Grado II (moderada)' | 'Grado III' | 'Grado IV (severa)';
-
-export interface LithiasisEntry {
-  id: string;
-  laterality: Laterality;
-  location: StoneLocation;
-  axisXmm: number;
-  axisYmm: number;
-  axisZmm: number;
-  maxDiameterMm: number;
-  meanHU: number;
-  maxHU: number;
-  /** Manual ellipsoid estimate (clearly separated from segmented volume) */
-  manualEllipsoidMl: number;
-  /** Segmented voxel volume linked from SegmentationPanel (optional) */
-  segmentedVolumeMl?: number;
-  linkedSegmentName?: string;
-  /** Skin-to-stone distance in mm */
-  ssdMm: number | null;
-  hydronephrosis: HydronephrosisGrade;
-  priorMaxMm?: number | null;
-  coordsVoxel?: { x: number; y: number; z: number };
-  notes: string;
-}
-
-export interface RenalMassEntry {
-  id: string;
-  laterality: Laterality;
-  axisXmm: number;
-  axisYmm: number;
-  axisZmm: number;
-  ellipsoidVolMl: number;
-  segmentedVolMl?: number;
-  linkedSegmentName?: string;
-  /** Anatomical descriptors aligned with RENAL nephrometry (NO automated unvalidated score) */
-  exophyticProp: '≥50% exofítica' | '<50% exofítica' | 'Totalmente endofítica';
-  nearnessSinusMm: string; // '>7 mm', '4–7 mm', '≤4 mm'
-  anteriorPosterior: 'Anterior' | 'Posterior' | 'No definible (x)';
-  polarLocation: 'Polo superior' | 'Interpolar' | 'Polo inferior' | 'Cruza línea polar' | 'Hiliar';
-  sinusRelation: string;
-  collectingSystemRelation: string;
-  priorMaxMm?: number | null;
-  notes: string;
-}
-
-export interface ProstatePelvisEntry {
-  prostateTransverseMm: number | null;
-  prostateApMm: number | null;
-  prostateCcMm: number | null;
-  prostateEllipsoidMl: number | null;
-  bladderTransverseMm: number | null;
-  bladderApMm: number | null;
-  bladderCcMm: number | null;
-  bladderEllipsoidMl: number | null;
-  pelvicLesionNotes: string;
-  uroCtUreterNotes: string;
-  uroCtHydronephrosis: HydronephrosisGrade;
-}
-
-export interface UreterTrackPoint {
-  id: string;
-  side: 'Derecho' | 'Izquierdo';
-  x: number;
-  y: number;
-  z: number;
-  label: string;
-}
-
-export interface UrologyCaseData {
-  seriesUid: string;
-  stones: LithiasisEntry[];
-  masses: RenalMassEntry[];
-  pelvis: ProstatePelvisEntry;
-  ureterTrack: UreterTrackPoint[];
-}
-
 /* ======= Phase 7: Modular Licensing, Audit & AI Extensibility ======= */
 
 export type LicenseTier = 'BASIC' | 'PROFESSIONAL' | 'SPECIALTY' | 'ENTERPRISE';
@@ -700,8 +608,6 @@ export type StructuredReportTemplateId =
   | 'general'
   | 'thorax'
   | 'abdomen'
-  | 'uro_stone'
-  | 'renal_mass'
   | 'trauma'
   | 'oncology'
   | 'angio_ct'

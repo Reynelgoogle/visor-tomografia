@@ -33,7 +33,6 @@ import type {
   StructuredReportDraft,
   StructuredReportTemplate,
   TextAnnotation,
-  UrologyCaseData,
   ViewName,
   VolumeData
 } from '../types/dicom';
@@ -91,7 +90,6 @@ interface ExportReportModalProps {
   probes: HuProbe[];
   textAnnotations: TextAnnotation[];
   segments: SegmentItem[];
-  urology: UrologyCaseData;
   comparisonDeltas: ComparisonDeltaEntry[];
   snapshots: CapturedSnapshot[];
   onToggleAnonymize: () => void;
@@ -135,7 +133,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   probes,
   textAnnotations,
   segments,
-  urology,
   comparisonDeltas,
   snapshots,
   onToggleAnonymize,
@@ -230,7 +227,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       probes,
       segments,
       measurements3D,
-      urology,
       comparisonDeltas
     });
     setDraft(res.draft);
@@ -280,7 +276,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     const fname = exportClinicalPdfReport({
       volume,
       anonymize,
-      templateId: draft.templateId === 'uro_stone' ? 'uro_stone' : 'general',
+      templateId: draft.templateId === 'followup' ? 'followup' : 'general',
       title: draft.title,
       technique: draft.technique,
       observations: fullObs,
@@ -295,7 +291,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       probes,
       textAnnotations,
       segments,
-      urology,
       comparisonDeltas,
       snapshots
     });
@@ -341,7 +336,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
           probes,
           segments,
           measurements3D,
-          urology,
           anonymize,
           anonymizationProfile
         });
@@ -437,7 +431,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
       probes,
       textAnnotations,
       segments,
-      urology,
       comparisonDeltas,
       measurements3D,
       reportDraft: draft

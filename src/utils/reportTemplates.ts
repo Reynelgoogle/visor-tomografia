@@ -7,8 +7,7 @@ import type {
   RoiMeasurement,
   SegmentItem,
   StructuredReportDraft,
-  StructuredReportTemplate,
-  UrologyCaseData
+  StructuredReportTemplate
 } from '../types/dicom';
 
 const CUSTOM_TPL_KEY = 'visor_tomo_report_templates_v1';
@@ -46,17 +45,6 @@ export const BUILTIN_REPORT_TEMPLATES: StructuredReportTemplate[] = [
       '• Hígado y vía biliar: \n• Vesícula biliar: \n• Páncreas: \n• Bazo: \n• Glándulas suprarrenales: \n• Riñones y tracto urinario: \n• Tracto gastrointestinal y mesenterio: \n• Retroperitoneo y vasos: \n• Órganos pélvicos: ',
     impression: '',
     recommendations: ''
-  },
-  {
-    id: 'uro_stone',
-    label: 'Urología / Litiasis',
-    defaultTitle: 'Informe Estructurado de Urolitiasis (Uro-TC)',
-    technique: 'Evaluación tomográfica de tracto urinario con registro de ejes máximos, atenuación (HU), volumen y distancia piel-cálculo (SSD).',
-    comparison: 'Sin estudio urológico previo vinculado.',
-    findings:
-      '• Riñón derecho: \n• Riñón izquierdo: \n• Uréteres y unión pieloureteral/ureterovesical: \n• Hidronefrosis / signos obstructivos: \n• Vejiga: ',
-    impression: '',
-    recommendations: 'Nota: No se infiere composición química a partir de valores HU aislados.'
   },
   {
     id: 'trauma',
@@ -209,7 +197,6 @@ export function insertMeasurementsDeduplicated(
     probes: HuProbe[];
     segments: SegmentItem[];
     measurements3D?: Measurement3D[];
-    urology?: UrologyCaseData;
     comparisonDeltas?: ComparisonDeltaEntry[];
   }
 ): { draft: StructuredReportDraft; addedCount: number } {
@@ -247,12 +234,6 @@ export function insertMeasurementsDeduplicated(
     push(
       `seg:${s.id}:${s.voxelCount}`,
       `- Segmento 3D "${s.name}": ${s.volumeMl.toFixed(2)} mL (media ${s.meanHU.toFixed(0)} HU, ${s.voxelCount.toLocaleString()} vox)`
-    );
-  });
-  data.urology?.stones.forEach((st, i) => {
-    push(
-      `stone:${st.id}:${st.maxDiameterMm.toFixed(1)}`,
-      `- Litiasis #${i + 1} (${st.laterality}, ${st.location}): Ø máx ${st.maxDiameterMm.toFixed(1)} mm, media ${st.meanHU.toFixed(0)} HU, elipsoide ${st.manualEllipsoidMl.toFixed(2)} mL`
     );
   });
   data.comparisonDeltas?.forEach((d) => {

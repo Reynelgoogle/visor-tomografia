@@ -31,7 +31,7 @@ Estación de visualización DICOM local-first construida con **React 19**, **Typ
 4. **Interfaz (`src/components/` y `src/App.tsx`)**
    - Identidad visual **Marfil Galería** (`#F1F0EA`, `#FBFAF6`, `#24406F`, `#DEDAD0`), manteniendo fondo oscuro exclusivamente dentro de los lienzos médicos.
    - `Viewport2D.tsx`, `Viewport3D.tsx` (WebGL2 + respaldo MIP axial 2D por software), `CompareView.tsx`, `FusionView.tsx`.
-   - Modales desacoplados: `StudyLibraryModal`, `ExportReportModal`, `Advanced3DModal`, `AiQuantModal`, `DicomWebModal`, `SecurityHubModal`, `CommandPaletteModal`, `LockScreenOverlay`, `OnboardingModal`, `UrologyModal`, `DicomTagsModal` y `OptionsModal` (créditos y donaciones intactos).
+   - Modales desacoplados: `StudyLibraryModal`, `ExportReportModal`, `Advanced3DModal`, `AiQuantModal`, `DicomWebModal`, `SecurityHubModal`, `CommandPaletteModal`, `LockScreenOverlay`, `OnboardingModal`, `WeasisToolsModal`, `DicomTagsModal` y `OptionsModal` (créditos y donaciones intactos).
 
 5. **Backend de escritorio (`src-tauri/`)**
    - `main.rs`: comandos `save_timing_log`, `pacs_c_echo`, `pacs_c_find`, `pacs_c_move`, `pacs_c_store`, `pacs_mwl_find`, `pacs_cancel`.

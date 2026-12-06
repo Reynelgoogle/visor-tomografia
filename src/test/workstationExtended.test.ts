@@ -7,7 +7,6 @@ import type {
   PacsDimseServerConfig,
   RoiMeasurement,
   SegmentItem,
-  UrologyCaseData,
   VolumeData
 } from '../types/dicom';
 import {
@@ -187,26 +186,6 @@ function makeLoadedSeries(vol: VolumeData, overrides?: Partial<LoadedSeries>): L
     ...overrides
   };
 }
-
-const EMPTY_UROLOGY: UrologyCaseData = {
-  seriesUid: '1.2.3.2',
-  stones: [],
-  masses: [],
-  pelvis: {
-    prostateTransverseMm: null,
-    prostateApMm: null,
-    prostateCcMm: null,
-    prostateEllipsoidMl: null,
-    bladderTransverseMm: null,
-    bladderApMm: null,
-    bladderCcMm: null,
-    bladderEllipsoidMl: null,
-    pelvicLesionNotes: '',
-    uroCtUreterNotes: '',
-    uroCtHydronephrosis: 'Ausente'
-  },
-  ureterTrack: []
-};
 
 function makeStorageMock(): Storage {
   const store = new Map<string, string>();
@@ -646,7 +625,6 @@ describe('Workstation Extended Suite (Phases 1–7)', () => {
       probes: [],
       textAnnotations: [],
       segments: [],
-      urology: EMPTY_UROLOGY,
       comparisonDeltas: []
     });
     expect(json).not.toContain('PEREZ');

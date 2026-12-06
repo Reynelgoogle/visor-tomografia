@@ -36,7 +36,6 @@ import {
   Sparkles,
   SquareDashed,
   Star,
-  Stethoscope,
   Sun,
   Trash2,
   Triangle,
@@ -68,7 +67,6 @@ import { SegmentationPanel } from './components/SegmentationPanel';
 import { StudyBrowserTree } from './components/StudyBrowserTree';
 import { StudyLibraryModal } from './components/StudyLibraryModal';
 import { StudyWorkspaceBar } from './components/StudyWorkspaceBar';
-import { UrologyModal } from './components/UrologyModal';
 import { Viewport2D } from './components/Viewport2D';
 import { Viewport3D } from './components/Viewport3D';
 import { WeasisToolsModal, type WeasisModalTab } from './components/WeasisToolsModal';
@@ -117,7 +115,6 @@ import type {
   Tool3DMode,
   ToolMode,
   TransferPreset3DId,
-  UrologyCaseData,
   ViewName,
   Viewport2DTransformState,
   VoiLutShape,
@@ -172,10 +169,8 @@ import {
   loadAuditLog,
   loadComparisonDeltas,
   loadSeriesAnnotations,
-  loadUrologyCase,
   saveComparisonDeltas,
-  saveSeriesAnnotations,
-  saveUrologyCase
+  saveSeriesAnnotations
 } from './utils/storagePersistence';
 import {
   clearActiveVaultKey,
@@ -410,12 +405,9 @@ export function App() {
   >([]);
   const hydratingAnnRef = useRef<boolean>(false);
 
-  // Clinical modules state (snapshots, comparison deltas, urology, audit log)
+  // Clinical modules state (snapshots, comparison deltas, audit log)
   const effectiveSeriesKey = activeSeriesUid ?? volume.id;
   const [snapshots, setSnapshots] = useState<CapturedSnapshot[]>([]);
-  const [urologyData, setUrologyData] = useState<UrologyCaseData>(() =>
-    loadUrologyCase(volume.id)
-  );
   const comparePairKey = useMemo(
     () => `${effectiveSeriesKey}__${compareSeriesUid ?? 'none'}`,
     [effectiveSeriesKey, compareSeriesUid]
@@ -435,7 +427,6 @@ export function App() {
 
   const [tagsModalOpen, setTagsModalOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
-  const [urologyModalOpen, setUrologyModalOpen] = useState<boolean>(false);
   const [dicomWebModalOpen, setDicomWebModalOpen] = useState<boolean>(false);
   const [optionsModalOpen, setOptionsModalOpen] = useState<boolean>(false);
   const [optionsTab, setOptionsTab] = useState<OptionsModalTab>('preferences');
@@ -876,11 +867,6 @@ export function App() {
     },
     [comparePairKey]
   );
-
-  const handleChangeUrologyData = useCallback((next: UrologyCaseData) => {
-    setUrologyData(next);
-    saveUrologyCase(next);
-  }, []);
 
   // Stable callbacks so React.memo on Viewport2D & Viewport3D skips cross-viewport re-renders
   const handleActivate2D = useCallback((plane: Plane2D) => setActiveView(plane), []);
@@ -1804,7 +1790,7 @@ export function App() {
     setObliqueDeg(0);
     setObliqueTiltDeg(0);
 
-    // Hydrate persisted annotations & urology case for real DICOM series
+    // Hydrate persisted annotations for real DICOM series
     hydratingAnnRef.current = true;
     const saved = loadSeriesAnnotations(key);
     if (saved) {
@@ -1831,7 +1817,6 @@ export function App() {
       setProbes([]);
       setTextAnnotations([]);
     }
-    setUrologyData(loadUrologyCase(key));
     window.setTimeout(() => {
       hydratingAnnRef.current = false;
     }, 0);
@@ -2517,7 +2502,6 @@ export function App() {
         else if (optionsModalOpen) setOptionsModalOpen(false);
         else if (tagsModalOpen) setTagsModalOpen(false);
         else if (exportModalOpen) setExportModalOpen(false);
-        else if (urologyModalOpen) setUrologyModalOpen(false);
         else if (dicomWebModalOpen) setDicomWebModalOpen(false);
         else if (tool3D !== 'orbit') setTool3D('orbit');
         else setLayout(enabled3DRef.current ? 'quad' : 'mprStrip');
@@ -2606,7 +2590,6 @@ export function App() {
         optionsModalOpen ||
         tagsModalOpen ||
         exportModalOpen ||
-        urologyModalOpen ||
         dicomWebModalOpen
       )
         return;
@@ -2695,7 +2678,6 @@ export function App() {
     onboardingOpen,
     tagsModalOpen,
     exportModalOpen,
-    urologyModalOpen,
     dicomWebModalOpen,
     optionsModalOpen,
     tool3D,
@@ -3692,13 +3674,6 @@ export function App() {
           },
           {
             type: 'item',
-            id: 'clinic-urology',
-            label: 'Módulo de Urología (litiasis, masas, uro-TC)…',
-            disabled: !hasStudy,
-            onSelect: () => setUrologyModalOpen(true)
-          },
-          {
-            type: 'item',
             id: 'clinic-report',
             label: 'Informe estructurado PDF / DICOM SEG·SR·RTSTRUCT·GSPS…',
             shortcut: 'Ctrl+E',
@@ -4091,13 +4066,6 @@ export function App() {
         label: 'IA determinista (Score de calcio Agatston y Radiómica 3D)',
         disabled: !hasStudy,
         onRun: () => setAiQuantModalOpen(true)
-      },
-      {
-        id: 'urology',
-        category: 'Clínica',
-        label: 'Módulo de Urología',
-        disabled: !hasStudy,
-        onRun: () => setUrologyModalOpen(true)
       },
       {
         id: 'export-report',
@@ -4556,15 +4524,6 @@ export function App() {
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => setUrologyModalOpen(true)}
-              title="Abrir módulo clínico de Urología"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[13px] font-medium text-[#3A3D45] hover:text-[#5E77A0] hover:bg-[#E4E0D5]/70 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Stethoscope className="w-3.5 h-3.5 text-[#2E4F80]" />
-              <span className="hidden 2xl:inline">Urología</span>
-            </button>
             <button
               type="button"
               onClick={() =>
@@ -5377,7 +5336,6 @@ export function App() {
                     rois={rois}
                     probes={probes}
                     textAnnotations={textAnnotations}
-                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -5454,7 +5412,6 @@ export function App() {
                     rois={rois}
                     probes={probes}
                     textAnnotations={textAnnotations}
-                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -5530,7 +5487,6 @@ export function App() {
                     rois={rois}
                     probes={probes}
                     textAnnotations={textAnnotations}
-                    ureterTrack={urologyData.ureterTrack}
                     segMask={segMaskRef.current}
                     segMaskVersion={segMaskVersion}
                     segments={segments}
@@ -6302,7 +6258,6 @@ export function App() {
           probes={probes}
           textAnnotations={textAnnotations}
           segments={segments}
-          urology={urologyData}
           comparisonDeltas={comparisonDeltas}
           snapshots={snapshots}
           onToggleAnonymize={() => setAnonymize((v) => !v)}
@@ -6311,27 +6266,6 @@ export function App() {
           onCaptureActiveDataUrl={captureActiveDataUrl}
           onAudit={recordAudit}
           onClose={() => setExportModalOpen(false)}
-        />
-      )}
-
-      {hasStudy && (
-        <UrologyModal
-          open={urologyModalOpen}
-          volume={volume}
-          pos={pos}
-          seriesList={loadedSeries}
-          activeSeriesUid={activeSeriesUid ?? ''}
-          lengths={lengths}
-          rois={rois}
-          segments={segments}
-          data={urologyData}
-          onChange={handleChangeUrologyData}
-          onSelectSeries={handleSelectSeriesByUid}
-          onJumpToVoxel={(voxel) => {
-            setPos(voxel);
-            setUrologyModalOpen(false);
-          }}
-          onClose={() => setUrologyModalOpen(false)}
         />
       )}
 

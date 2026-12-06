@@ -10,7 +10,6 @@ import type {
   StructuredReportDraft,
   StudyMeta,
   TextAnnotation,
-  UrologyCaseData,
   VolumeData
 } from '../types/dicom';
 import { applyAnonymizationProfile, deterministicAnonUid } from '../utils/securityCrypto';
@@ -463,7 +462,6 @@ export function buildDicomSr(params: {
   probes: HuProbe[];
   segments: SegmentItem[];
   measurements3D?: Measurement3D[];
-  urology?: UrologyCaseData;
   anonymize: boolean;
   anonymizationProfile?: AnonymizationProfile;
 }): { bytes: Uint8Array; sopInstanceUid: string; itemCount: number } {
@@ -476,7 +474,6 @@ export function buildDicomSr(params: {
     probes,
     segments,
     measurements3D = [],
-    urology,
     anonymize,
     anonymizationProfile = 'standard'
   } = params;
@@ -534,15 +531,6 @@ export function buildDicomSr(params: {
     contentItems.push(srNumItem('118565006', `Segment ${s.name} Volume`, s.volumeMl, 'mL', 'milliliter'));
     contentItems.push(srNumItem('112031', `Segment ${s.name} Mean HU`, s.meanHU, "[hnsf'U]", 'Hounsfield unit'));
   });
-  urology?.stones.forEach((st, i) => {
-    contentItems.push(
-      srNumItem('131190', `Stone #${i + 1} ${st.laterality} Max Diameter`, st.maxDiameterMm, 'mm', 'millimeter')
-    );
-    contentItems.push(
-      srNumItem('112031', `Stone #${i + 1} Mean HU`, st.meanHU, "[hnsf'U]", 'Hounsfield unit')
-    );
-  });
-
   if (contentItems.length === 0) {
     contentItems.push(srTextItem('121071', 'Finding', 'Sin hallazgos registrados.'));
   }

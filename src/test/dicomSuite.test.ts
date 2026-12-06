@@ -24,7 +24,6 @@ import {
   runRegionGrowing3D,
   runThresholdSegmentation3D
 } from '../utils/segmentationEngine';
-import { computeEllipsoidVolumeMl, computeUreterPathLengthMm } from '../utils/storagePersistence';
 import { splitMultipartRelated, validateDicomWebUrl } from '../utils/dicomWebClient';
 import { buildDicomSecondaryCapture } from '../utils/reportGenerator';
 import type { LoadedSeries, StudyMeta, VolumeData } from '../types/dicom';
@@ -302,23 +301,7 @@ describe('Phase 2 & 3: MPR engine, Welford ROI, perimeter & histogram', () => {
   });
 });
 
-describe('Phase 5 & 6: Urology math, segmentation & binary STL export', () => {
-  it('computes ellipsoid volume (L×W×H×π/6 / 1000) and ureteral polyline length', () => {
-    // Sphere diameter 20mm -> V = 4/3 * pi * 10^3 mm^3 = 4.18879 mL
-    expect(computeEllipsoidVolumeMl(20, 20, 20)).toBeCloseTo(4.1888, 3);
-    const isoVol = makeTestVolume(16, 16, 16, () => 0, { spx: 1, spy: 1, spz: 1 });
-    const len = computeUreterPathLengthMm(
-      [
-        { id: '1', side: 'Derecho', x: 0, y: 0, z: 0, label: 'UPU' },
-        { id: '2', side: 'Derecho', x: 3, y: 4, z: 0, label: 'Medio' },
-        { id: '3', side: 'Derecho', x: 3, y: 4, z: 12, label: 'UUV' }
-      ],
-      isoVol,
-      'Derecho'
-    );
-    expect(len).toBeCloseTo(17, 4);
-  });
-
+describe('Phase 6: 3D segmentation & binary STL export', () => {
   it('runs region growing, threshold segmentation, manual brush and exports valid binary STL', () => {
     // 16x16x16 volume (1mm isotropic) with a 4x4x4 dense calculus block (64 voxels = 0.064 mL) at 900..1100 HU
     const vol = makeTestVolume(16, 16, 16, (x, y, z) =>

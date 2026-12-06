@@ -27,7 +27,6 @@ import type {
   ShutterBox,
   TextAnnotation,
   ToolMode,
-  UreterTrackPoint,
   Viewport2DTransformState,
   VoiLutShape,
   VolumeData
@@ -85,7 +84,6 @@ interface Viewport2DProps {
   rois: RoiMeasurement[];
   probes: HuProbe[];
   textAnnotations?: TextAnnotation[];
-  ureterTrack?: UreterTrackPoint[];
   segMask: SegmentationMask | null;
   segMaskVersion: number;
   segments: SegmentItem[];
@@ -186,7 +184,6 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   rois,
   probes,
   textAnnotations = [],
-  ureterTrack = [],
   segMask,
   segMaskVersion,
   segments,
@@ -764,34 +761,6 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       drawArrow(p1.x, p1.y, p2.x, p2.y, '#F472B6');
     }
 
-    // Ureter tracking waypoints (from Urology module)
-    if (ureterTrack.length > 0) {
-      for (const side of ['Derecho', 'Izquierdo'] as const) {
-        const pts = ureterTrack.filter((u) => u.side === side);
-        if (pts.length === 0) continue;
-        const color = side === 'Derecho' ? '#22D3EE' : '#F59E0B';
-        const onPlane = pts.filter((pt) => {
-          const dist =
-            plane === 'axial'
-              ? Math.abs(pt.z - currentSliceIdx)
-              : plane === 'coronal'
-                ? Math.abs(pt.y - currentSliceIdx)
-                : Math.abs(pt.x - currentSliceIdx);
-          return dist <= (plane === 'axial' ? 1 : 6);
-        });
-        for (const pt of onPlane) {
-          const uv = getPlaneCrossUV(volume, plane, pt);
-          const sp = imgToScreen(t, uv.u, uv.v);
-          ctx.save();
-          ctx.translate(sp.x, sp.y);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = color;
-          ctx.fillRect(-3.5, -3.5, 7, 7);
-          ctx.restore();
-        }
-      }
-    }
-
     // Imported RTSTRUCT axial contours
     if (plane === 'axial' && !hasOblique && importedRtRois.length > 0) {
       for (const roi of importedRtRois) {
@@ -1245,7 +1214,6 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     shutterBoxes,
     textAnnotations,
     tool,
-    ureterTrack,
     volume
   ]);
 

@@ -12,15 +12,13 @@ import type {
   SegmentItem,
   StudyMeta,
   TextAnnotation,
-  UrologyCaseData,
   VolumeData
 } from '../types/dicom';
 import { getDisplayMeta } from '../dicom/dicomGeometry';
 import { get2DColorLut } from './colormaps';
 import { extractMprSliceHU, getPlaneDims } from './mprEngine';
-import { computeUreterPathLengthMm } from './storagePersistence';
 
-export type ReportTemplateId = 'general' | 'uro_stone' | 'renal_mass' | 'followup';
+export type ReportTemplateId = 'general' | 'followup';
 
 export interface ReportTemplateDef {
   id: ReportTemplateId;
@@ -35,18 +33,6 @@ export const REPORT_TEMPLATES: ReportTemplateDef[] = [
     label: 'General TC / MPR',
     defaultTitle: 'Informe Técnico de Revisión DICOM',
     defaultTechnique: 'Revisión multiplanar (axial, coronal, sagital) y reconstrucción volumétrica interactiva.'
-  },
-  {
-    id: 'uro_stone',
-    label: 'Uro-TC / Litiasis',
-    defaultTitle: 'Informe Estructurado de Urolitiasis',
-    defaultTechnique: 'Estudio tomográfico de tracto urinario con evaluación de atenuación (HU), ejes máximos y SSD.'
-  },
-  {
-    id: 'renal_mass',
-    label: 'Masa Renal',
-    defaultTitle: 'Informe Estructurado de Lesión Renal',
-    defaultTechnique: 'Análisis multiplanar y volumétrico con descriptores anatómicos tipo RENAL (sin puntuación automática).'
   },
   {
     id: 'followup',
@@ -74,7 +60,6 @@ export interface PdfReportParams {
   probes: HuProbe[];
   textAnnotations: TextAnnotation[];
   segments: SegmentItem[];
-  urology: UrologyCaseData;
   comparisonDeltas: ComparisonDeltaEntry[];
   snapshots: CapturedSnapshot[];
 }
@@ -97,7 +82,6 @@ export function exportClinicalPdfReport(params: PdfReportParams): string {
     probes,
     textAnnotations,
     segments,
-    urology,
     comparisonDeltas,
     snapshots
   } = params;
@@ -380,99 +364,9 @@ export function exportClinicalPdfReport(params: PdfReportParams): string {
     });
   }
 
-  // Urology Module Sheet
-  const hasUrology =
-    urology.stones.length > 0 ||
-    urology.masses.length > 0 ||
-    urology.ureterTrack.length > 0 ||
-    urology.pelvis.prostateEllipsoidMl !== null ||
-    urology.pelvis.bladderEllipsoidMl !== null ||
-    urology.pelvis.pelvicLesionNotes.trim().length > 0 ||
-    urology.pelvis.uroCtUreterNotes.trim().length > 0;
-
-  if (hasUrology) {
-    sectionHeading('6. Módulo Clínico de Urología');
-
-    if (urology.stones.length > 0) {
-      writeWrapped('Litiasis urinaria:', 8.4, [15, 23, 42]);
-      urology.stones.forEach((st, i) => {
-        const volText =
-          st.segmentedVolumeMl !== undefined
-            ? `Elipsoide manual: ${st.manualEllipsoidMl.toFixed(2)} mL | Segmentado: ${st.segmentedVolumeMl.toFixed(2)} mL`
-            : `Elipsoide manual: ${st.manualEllipsoidMl.toFixed(2)} mL`;
-        const ssdText = st.ssdMm !== null ? ` | SSD: ${st.ssdMm.toFixed(1)} mm` : '';
-        const deltaText =
-          typeof st.priorMaxMm === 'number'
-            ? ` | Previo: ${st.priorMaxMm.toFixed(1)} mm (Δ ${(st.maxDiameterMm - st.priorMaxMm).toFixed(1)} mm)`
-            : '';
-        writeWrapped(
-          `#${i + 1} ${st.laterality} — ${st.location}: ${st.axisXmm.toFixed(1)}×${st.axisYmm.toFixed(1)}×${st.axisZmm.toFixed(1)} mm (Ø máx ${st.maxDiameterMm.toFixed(1)} mm) | HU media ${st.meanHU.toFixed(0)} / máx ${st.maxHU.toFixed(0)} | ${volText}${ssdText} | Hidronefrosis: ${st.hydronephrosis}${deltaText}${st.notes ? ` | Notas: ${st.notes}` : ''}`,
-          7.6
-        );
-      });
-      writeWrapped(
-        'Aviso clínico: No se infiere ni clasifica composición química de los cálculos a partir de valores HU.',
-        7.3,
-        [146, 64, 14],
-        true
-      );
-    }
-
-    if (urology.masses.length > 0) {
-      writeWrapped('Masas renales (descriptores anatómicos tipo RENAL sin puntuación automática):', 8.4, [15, 23, 42]);
-      urology.masses.forEach((rm, i) => {
-        const volText =
-          rm.segmentedVolMl !== undefined
-            ? `Elipsoide: ${rm.ellipsoidVolMl.toFixed(2)} mL | Segmentado: ${rm.segmentedVolMl.toFixed(2)} mL`
-            : `Elipsoide: ${rm.ellipsoidVolMl.toFixed(2)} mL`;
-        writeWrapped(
-          `#${i + 1} Riñón ${rm.laterality}: ${rm.axisXmm.toFixed(1)}×${rm.axisYmm.toFixed(1)}×${rm.axisZmm.toFixed(1)} mm (${volText}) | ${rm.exophyticProp} | Cercanía seno: ${rm.nearnessSinusMm} | ${rm.anteriorPosterior} | ${rm.polarLocation}${rm.sinusRelation ? ` | Seno: ${rm.sinusRelation}` : ''}${rm.collectingSystemRelation ? ` | Sist. colector: ${rm.collectingSystemRelation}` : ''}${rm.notes ? ` | ${rm.notes}` : ''}`,
-          7.6
-        );
-      });
-    }
-
-    if (urology.ureterTrack.length > 0 || urology.pelvis.uroCtUreterNotes.trim()) {
-      const lenR = computeUreterPathLengthMm(urology.ureterTrack, volume, 'Derecho');
-      const lenL = computeUreterPathLengthMm(urology.ureterTrack, volume, 'Izquierdo');
-      writeWrapped(
-        `Uro-TC / Seguimiento ureteral — Hidronefrosis: ${urology.pelvis.uroCtHydronephrosis} | Puntos D: ${urology.ureterTrack.filter((p) => p.side === 'Derecho').length} (${lenR.toFixed(1)} mm) | Puntos I: ${urology.ureterTrack.filter((p) => p.side === 'Izquierdo').length} (${lenL.toFixed(1)} mm)${urology.pelvis.uroCtUreterNotes ? ` | ${urology.pelvis.uroCtUreterNotes}` : ''}`,
-        7.7
-      );
-    }
-
-    if (
-      urology.pelvis.prostateEllipsoidMl !== null ||
-      urology.pelvis.bladderEllipsoidMl !== null ||
-      urology.pelvis.pelvicLesionNotes.trim()
-    ) {
-      if (urology.pelvis.prostateEllipsoidMl !== null) {
-        writeWrapped(
-          `Próstata (elipsoide π/6): ${urology.pelvis.prostateTransverseMm ?? '—'}×${urology.pelvis.prostateApMm ?? '—'}×${urology.pelvis.prostateCcMm ?? '—'} mm → ${urology.pelvis.prostateEllipsoidMl.toFixed(1)} mL.`,
-          7.8
-        );
-        writeWrapped(
-          'Limitación técnica: La TC presenta menor resolución de contraste tisular que la RM multiparamétrica para la caracterización zonal prostática.',
-          7.2,
-          [146, 64, 14],
-          true
-        );
-      }
-      if (urology.pelvis.bladderEllipsoidMl !== null) {
-        writeWrapped(
-          `Vejiga (elipsoide π/6): ${urology.pelvis.bladderTransverseMm ?? '—'}×${urology.pelvis.bladderApMm ?? '—'}×${urology.pelvis.bladderCcMm ?? '—'} mm → ${urology.pelvis.bladderEllipsoidMl.toFixed(1)} mL.`,
-          7.8
-        );
-      }
-      if (urology.pelvis.pelvicLesionNotes.trim()) {
-        writeWrapped(`Notas pélvicas: ${urology.pelvis.pelvicLesionNotes}`, 7.7);
-      }
-    }
-  }
-
   // Comparison evolution table
   if (comparisonDeltas.length > 0) {
-    sectionHeading('7. Comparación Evolutiva (Previo vs Actual)');
+    sectionHeading('6. Comparación Evolutiva (Previo vs Actual)');
     comparisonDeltas.forEach((d, i) => {
       const diff = d.currentMm - d.priorMm;
       const pct = d.priorMm > 0 ? (diff / d.priorMm) * 100 : 0;
@@ -919,7 +813,6 @@ export function exportStudyQuantJson(params: {
   probes: HuProbe[];
   textAnnotations: TextAnnotation[];
   segments: SegmentItem[];
-  urology: UrologyCaseData;
   comparisonDeltas: ComparisonDeltaEntry[];
   measurements3D?: unknown[];
   reportDraft?: unknown;
@@ -953,7 +846,6 @@ export function exportStudyQuantJson(params: {
         measurements3D: params.measurements3D ?? []
       },
       segments: params.segments,
-      urology: params.urology,
       comparisonDeltas: params.comparisonDeltas,
       reportDraft: params.reportDraft ?? null
     },

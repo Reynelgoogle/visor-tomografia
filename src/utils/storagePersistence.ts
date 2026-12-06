@@ -7,10 +7,7 @@ import type {
   HuProbe,
   LengthMeasurement,
   RoiMeasurement,
-  TextAnnotation,
-  UreterTrackPoint,
-  UrologyCaseData,
-  VolumeData
+  TextAnnotation
 } from '../types/dicom';
 
 /* ======================== Series Annotations Persistence ======================== */
@@ -66,105 +63,6 @@ export function saveSeriesAnnotations(payload: PersistedSeriesAnnotations): void
     } else {
       window.localStorage.setItem(key, JSON.stringify(payload));
     }
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-/* ======================== Urology Case Helpers & Storage ======================== */
-
-const URO_PREFIX = 'visor_tomo_uro_v1_';
-
-/**
- * Standard geometric ellipsoid volume formula in mL (cm³):
- * V = (π / 6) × L × W × H / 1000  (where axes are in mm).
- * Note: π/6 ≈ 0.5235987756. Always distinct from segmented voxel volume.
- */
-export function computeEllipsoidVolumeMl(
-  axisXmm: number,
-  axisYmm: number,
-  axisZmm: number
-): number {
-  if (
-    !Number.isFinite(axisXmm) ||
-    !Number.isFinite(axisYmm) ||
-    !Number.isFinite(axisZmm) ||
-    axisXmm <= 0 ||
-    axisYmm <= 0 ||
-    axisZmm <= 0
-  ) {
-    return 0;
-  }
-  return ((Math.PI / 6) * axisXmm * axisYmm * axisZmm) / 1000;
-}
-
-/**
- * Computes cumulative physical polyline length (mm) along ordered ureter tracking waypoints.
- */
-export function computeUreterPathLengthMm(
-  points: UreterTrackPoint[],
-  volume: VolumeData,
-  side: 'Derecho' | 'Izquierdo'
-): number {
-  const filtered = points.filter((p) => p.side === side);
-  if (filtered.length < 2) return 0;
-  let total = 0;
-  for (let i = 1; i < filtered.length; i++) {
-    const a = filtered[i - 1];
-    const b = filtered[i];
-    const dx = (b.x - a.x) * volume.spx;
-    const dy = (b.y - a.y) * volume.spy;
-    const dz = (b.z - a.z) * volume.spz;
-    total += Math.hypot(dx, dy, dz);
-  }
-  return total;
-}
-
-export function createEmptyUrologyCase(seriesUid: string): UrologyCaseData {
-  return {
-    seriesUid,
-    stones: [],
-    masses: [],
-    pelvis: {
-      prostateTransverseMm: null,
-      prostateApMm: null,
-      prostateCcMm: null,
-      prostateEllipsoidMl: null,
-      bladderTransverseMm: null,
-      bladderApMm: null,
-      bladderCcMm: null,
-      bladderEllipsoidMl: null,
-      pelvicLesionNotes: '',
-      uroCtUreterNotes: '',
-      uroCtHydronephrosis: 'Ausente'
-    },
-    ureterTrack: []
-  };
-}
-
-export function loadUrologyCase(seriesUid: string): UrologyCaseData {
-  const empty = createEmptyUrologyCase(seriesUid);
-  try {
-    if (!seriesUid) return empty;
-    const raw = window.localStorage.getItem(safeKey(URO_PREFIX, seriesUid));
-    if (!raw) return empty;
-    const parsed = JSON.parse(raw) as Partial<UrologyCaseData>;
-    return {
-      seriesUid,
-      stones: Array.isArray(parsed.stones) ? parsed.stones : [],
-      masses: Array.isArray(parsed.masses) ? parsed.masses : [],
-      pelvis: parsed.pelvis ? { ...empty.pelvis, ...parsed.pelvis } : empty.pelvis,
-      ureterTrack: Array.isArray(parsed.ureterTrack) ? parsed.ureterTrack : []
-    };
-  } catch {
-    return empty;
-  }
-}
-
-export function saveUrologyCase(data: UrologyCaseData): void {
-  try {
-    if (!data.seriesUid) return;
-    window.localStorage.setItem(safeKey(URO_PREFIX, data.seriesUid), JSON.stringify(data));
   } catch {
     // Ignore quota errors
   }
@@ -263,13 +161,6 @@ export const FEATURE_MODULES: FeatureModuleDef[] = [
     name: 'Comparación Evolutiva y Reportes PDF / DICOM SC',
     tier: 'PROFESSIONAL',
     description: 'Estudio previo vs actual con sincronización explícita, PDF trazable, vídeo WebM y Secondary Capture (.dcm).',
-    status: 'active'
-  },
-  {
-    id: 'urology-suite',
-    name: 'Módulo de Urología Avanzada',
-    tier: 'SPECIALTY',
-    description: 'Fichas de litiasis (SSD/hidronefrosis), masas renales (descriptores RENAL), Uro-TC con seguimiento ureteral y próstata/vejiga.',
     status: 'active'
   },
   {
