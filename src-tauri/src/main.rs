@@ -63,6 +63,7 @@ async fn open_detached_window(
     width: f64,
     height: f64,
     fullscreen: bool,
+    cascade_index: Option<u32>,
 ) -> Result<(), String> {
     let safe_label_raw: String = label
         .chars()
@@ -77,6 +78,7 @@ async fn open_detached_window(
     };
 
     if let Some(existing) = app.get_webview_window(&safe_label) {
+        let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
         if fullscreen {
@@ -91,7 +93,7 @@ async fn open_detached_window(
         .collect();
     let init_script = format!("window.__VISOR_DETACHED_CHANNEL__ = \"{safe_channel}\";");
 
-    let win = WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         &app,
         &safe_label,
         WebviewUrl::App(std::path::PathBuf::from("index.html")),
@@ -102,12 +104,49 @@ async fn open_detached_window(
     .resizable(true)
     .visible(true)
     .fullscreen(fullscreen)
-    .initialization_script(&init_script)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .initialization_script(&init_script);
 
+    if !fullscreen {
+        let idx = cascade_index.unwrap_or(0) % 6;
+        let px = 72.0 + f64::from(idx) * 42.0;
+        let py = 54.0 + f64::from(idx) * 34.0;
+        builder = builder.position(px, py);
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
     let _ = win.set_focus();
     Ok(())
+}
+
+/// Enfoca y restaura una ventana desacoplada existente por su etiqueta.
+#[tauri::command]
+fn focus_detached_window(app: tauri::AppHandle, label: String) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Cierra una ventana desacoplada específica sin afectar la principal ni las demás.
+#[tauri::command]
+fn close_detached_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(&label) {
+        win.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Lista las etiquetas de ventanas desacopladas actualmente abiertas.
+#[tauri::command]
+fn list_detached_windows(app: tauri::AppHandle) -> Vec<String> {
+    app.webview_windows()
+        .keys()
+        .filter(|k| k.starts_with("detached-"))
+        .cloned()
+        .collect()
 }
 
 fn main() {
@@ -137,6 +176,9 @@ fn main() {
             show_main_window,
             toggle_window_fullscreen,
             open_detached_window,
+            focus_detached_window,
+            close_detached_window,
+            list_detached_windows,
             pacs::pacs_c_echo,
             pacs::pacs_c_find,
             pacs::pacs_c_move,

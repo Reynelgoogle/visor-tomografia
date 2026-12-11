@@ -236,13 +236,18 @@ import { loadAppLanguage, saveAppLanguage, t } from './i18n/translations';
 import { loadShortcuts, matchesShortcut } from './utils/shortcuts';
 import { getVolumeByteSize, volumeMemoryCache } from './utils/volumeLruCache';
 import {
+  closeDetachedWindowByTarget,
   createDetachedChannel,
+  createDetachedIds,
+  focusDetachedWindow,
+  listTauriDetachedLabels,
   openDetachedOsOrPopupWindow,
   toggleTargetFullscreen,
   WINDOW_INSTANCE_ID,
   type DetachedBridgeMessage,
   type DetachedSessionPayload,
-  type DetachedSyncPatch
+  type DetachedSyncPatch,
+  type DetachedWindowSummary
 } from './utils/detachedWindowBridge';
 
 const DEFAULT_CLIP_BOX: ClipBox = {
@@ -1599,8 +1604,14 @@ export function App() {
 
   // Detached multi-monitor windows (Tauri OS WebviewWindow + Browser popup) + live BroadcastChannel sync
   const detachedSessionsRef = useRef<Map<string, DetachedSessionPayload>>(new Map());
+  const detachedPopupHandlesRef = useRef<Map<string, Window>>(new Map());
   const detachedChannelRef = useRef<BroadcastChannel | null>(null);
   const suppressDetachedEchoRef = useRef<boolean>(false);
+  const activeWindowIdRef = useRef<string | null>(activeWindowId);
+  activeWindowIdRef.current = activeWindowId;
+  const [detachedWindows, setDetachedWindows] = useState<DetachedWindowSummary[]>([]);
+  const detachedWindowsRef = useRef<DetachedWindowSummary[]>(detachedWindows);
+  detachedWindowsRef.current = detachedWindows;
   const mainStageRef = useRef<HTMLElement | null>(null);
   const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
 
@@ -1795,12 +1806,21 @@ export function App() {
   const buildDetachedPayloadRef = useRef(buildDetachedPayload);
   buildDetachedPayloadRef.current = buildDetachedPayload;
 
+  const removeDetachedChannel = useCallback((channelId: string) => {
+    detachedSessionsRef.current.delete(channelId);
+    detachedPopupHandlesRef.current.delete(channelId);
+    setDetachedWindows((prev) => {
+      const next = prev.filter((w) => w.channelId !== channelId);
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
+
   useEffect(() => {
     window.__VISOR_DETACHED_GET__ = (id) => detachedSessionsRef.current.get(id);
     window.__VISOR_DETACHED_SYNC__ = (id, patch, senderId) =>
       applyDetachedSyncRef.current(id, patch, senderId);
     window.__VISOR_DETACHED_CLOSED__ = (id) => {
-      detachedSessionsRef.current.delete(id);
+      removeDetachedChannel(id);
     };
 
     const ch = createDetachedChannel();
@@ -1812,8 +1832,9 @@ export function App() {
       if (msg.type === 'HELLO') {
         const stored = detachedSessionsRef.current.get(msg.channelId);
         if (!stored) return;
+        const curActiveId = activeWindowIdRef.current;
         const fresh =
-          !stored.studyWindowId || stored.studyWindowId === activeWindowId
+          !stored.studyWindowId || stored.studyWindowId === curActiveId
             ? buildDetachedPayloadRef.current(stored.channelId, stored.kind, stored.view)
             : stored;
         detachedSessionsRef.current.set(msg.channelId, fresh);
@@ -1826,7 +1847,7 @@ export function App() {
       } else if (msg.type === 'SYNC') {
         applyDetachedSyncRef.current(msg.channelId, msg.patch, msg.senderId);
       } else if (msg.type === 'CLOSED') {
-        detachedSessionsRef.current.delete(msg.channelId);
+        removeDetachedChannel(msg.channelId);
       }
     };
 
@@ -1839,7 +1860,34 @@ export function App() {
       delete window.__VISOR_DETACHED_SYNC__;
       delete window.__VISOR_DETACHED_CLOSED__;
     };
-  }, [activeWindowId]);
+  }, [removeDetachedChannel]);
+
+  // Periodically prune closed browser popups or Tauri detached windows if beforeunload didn't fire
+  useEffect(() => {
+    if (detachedWindows.length === 0) return;
+    const timer = window.setInterval(async () => {
+      const closedIds: string[] = [];
+      for (const dw of detachedWindowsRef.current) {
+        if (dw.mode === 'popup') {
+          const handle = detachedPopupHandlesRef.current.get(dw.channelId);
+          if (handle && handle.closed) closedIds.push(dw.channelId);
+        }
+      }
+      const tauriLabels = await listTauriDetachedLabels();
+      if (tauriLabels) {
+        const alive = new Set(tauriLabels);
+        for (const dw of detachedWindowsRef.current) {
+          if (dw.mode === 'tauri' && !alive.has(dw.label)) {
+            closedIds.push(dw.channelId);
+          }
+        }
+      }
+      if (closedIds.length > 0) {
+        for (const id of closedIds) removeDetachedChannel(id);
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [detachedWindows.length, removeDetachedChannel]);
 
   // Outbound live sync from main workstation to any open detached windows of the active study
   useEffect(() => {
@@ -1904,29 +1952,47 @@ export function App() {
         showToast('Abre primero un estudio DICOM para sacarlo a otra ventana');
         return;
       }
-      const channelId = `det_${view}_${Date.now().toString(36)}`;
+      const { channelId, label } = createDetachedIds(view);
       const payload = buildDetachedPayload(channelId, 'viewport', view);
       detachedSessionsRef.current.set(channelId, payload);
       const viewLabel =
         view === 'volume' ? '3D' : view === 'axial' ? 'Axial' : view === 'coronal' ? 'Coronal' : 'Sagital';
       const titlePatient = anonymize ? 'Estudio (Anónimo)' : payload.title;
+      const cascadeIndex = detachedWindowsRef.current.length;
       const res = await openDetachedOsOrPopupWindow({
         channelId,
-        label: `detached-${view}-${Date.now().toString(36)}`,
+        label,
         title: `${viewLabel} · ${titlePatient} — Visor de Tomografía`,
         width: 1040,
         height: 780,
-        fullscreen
+        fullscreen,
+        cascadeIndex
       });
       if (!res.ok) {
         detachedSessionsRef.current.delete(channelId);
-        showToast('El navegador bloqueó la ventana emergente; permite pop-ups o usa Pantalla completa.');
+        showToast(
+          'El navegador bloqueó esta ventana emergente; habilita pop-ups para este sitio o usa Pantalla completa.'
+        );
         return;
       }
+      if (res.popup) {
+        detachedPopupHandlesRef.current.set(channelId, res.popup);
+      }
+      setDetachedWindows((prev) => [
+        ...prev,
+        {
+          channelId,
+          label,
+          title: `${viewLabel} · ${titlePatient}`,
+          view,
+          kind: 'viewport',
+          mode: res.mode === 'tauri' ? 'tauri' : 'popup'
+        }
+      ]);
       showToast(
         res.mode === 'tauri'
-          ? `Vista ${viewLabel} desacoplada en ventana independiente`
-          : `Vista ${viewLabel} abierta en ventana externa`
+          ? `Vista ${viewLabel} desacoplada (#${cascadeIndex + 1})`
+          : `Vista ${viewLabel} abierta en ventana externa (#${cascadeIndex + 1})`
       );
       recordAudit('DETACH_VIEWPORT', `${viewLabel} (${res.mode})`);
     },
@@ -1940,28 +2006,46 @@ export function App() {
           ? buildCurrentWindowSnapshot(windowId, studyWindows.find((w) => w.id === windowId))
           : studyWindows.find((w) => w.id === windowId);
       if (!targetSnap) return;
-      const channelId = `det_study_${Date.now().toString(36)}`;
+      const { channelId, label } = createDetachedIds('study');
       const view: ViewName = targetSnap.tilePlane ?? 'axial';
       const payload = buildDetachedPayload(channelId, 'study', view, targetSnap);
       detachedSessionsRef.current.set(channelId, payload);
       const titlePatient = anonymize ? 'Estudio (Anónimo)' : targetSnap.title;
+      const cascadeIndex = detachedWindowsRef.current.length;
       const res = await openDetachedOsOrPopupWindow({
         channelId,
-        label: `detached-study-${Date.now().toString(36)}`,
+        label,
         title: `${titlePatient} — Visor de Tomografía`,
         width: 1120,
         height: 820,
-        fullscreen
+        fullscreen,
+        cascadeIndex
       });
       if (!res.ok) {
         detachedSessionsRef.current.delete(channelId);
-        showToast('El navegador bloqueó la ventana emergente; permite pop-ups o usa Pantalla completa.');
+        showToast(
+          'El navegador bloqueó esta ventana emergente; habilita pop-ups para este sitio o usa Pantalla completa.'
+        );
         return;
       }
+      if (res.popup) {
+        detachedPopupHandlesRef.current.set(channelId, res.popup);
+      }
+      setDetachedWindows((prev) => [
+        ...prev,
+        {
+          channelId,
+          label,
+          title: titlePatient,
+          view,
+          kind: 'study',
+          mode: res.mode === 'tauri' ? 'tauri' : 'popup'
+        }
+      ]);
       showToast(
         res.mode === 'tauri'
-          ? `Estudio "${titlePatient}" sacado a ventana independiente`
-          : `Estudio "${titlePatient}" abierto en ventana externa`
+          ? `Estudio "${titlePatient}" sacado a ventana independiente (#${cascadeIndex + 1})`
+          : `Estudio "${titlePatient}" abierto en ventana externa (#${cascadeIndex + 1})`
       );
       recordAudit('DETACH_STUDY_WINDOW', `${titlePatient} (${res.mode})`);
     },
@@ -1976,6 +2060,49 @@ export function App() {
       recordAudit
     ]
   );
+
+  const handleFocusDetachedWindow = useCallback(
+    async (channelId: string) => {
+      const item = detachedWindowsRef.current.find((w) => w.channelId === channelId);
+      if (!item) return;
+      const ok = await focusDetachedWindow({
+        label: item.label,
+        mode: item.mode,
+        popup: detachedPopupHandlesRef.current.get(channelId)
+      });
+      if (!ok) {
+        removeDetachedChannel(channelId);
+        showToast(`La ventana "${item.title}" ya estaba cerrada`);
+      }
+    },
+    [removeDetachedChannel, showToast]
+  );
+
+  const handleCloseDetachedWindow = useCallback(
+    async (channelId: string) => {
+      const item = detachedWindowsRef.current.find((w) => w.channelId === channelId);
+      if (!item) return;
+      await closeDetachedWindowByTarget({
+        label: item.label,
+        mode: item.mode,
+        popup: detachedPopupHandlesRef.current.get(channelId)
+      });
+      removeDetachedChannel(channelId);
+    },
+    [removeDetachedChannel]
+  );
+
+  const handleCloseAllDetachedWindows = useCallback(async () => {
+    const items = [...detachedWindowsRef.current];
+    for (const item of items) {
+      await closeDetachedWindowByTarget({
+        label: item.label,
+        mode: item.mode,
+        popup: detachedPopupHandlesRef.current.get(item.channelId)
+      });
+      removeDetachedChannel(item.channelId);
+    }
+  }, [removeDetachedChannel]);
 
   const handleToggleElementFullscreen = useCallback(
     async (el: HTMLElement | null) => {
@@ -2587,14 +2714,16 @@ export function App() {
         return;
       }
 
-      // Snapshot current active study before switching when opening into a new window/tab
-      const shouldOpenNewWin = Boolean(options?.openInNewWindow) || studyWindows.length === 0;
+      // Snapshot current active study before switching when opening into a new window/tab.
+      // When a study is already open, opening additional files/folders opens a new study window instead of closing the existing one.
+      const shouldOpenNewWin =
+        options?.openInNewWindow ?? (hasStudy || studyWindows.length === 0);
       const newWinId = shouldOpenNewWin
         ? `win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         : activeWindowId ?? `win-${Date.now()}`;
 
       const prevSavedSnap =
-        options?.openInNewWindow && activeWindowId && hasStudy
+        shouldOpenNewWin && activeWindowId && hasStudy
           ? buildCurrentWindowSnapshot(
               activeWindowId,
               studyWindows.find((w) => w.id === activeWindowId)
@@ -2676,7 +2805,7 @@ export function App() {
       };
 
       setStudyWindows((prev) => {
-        if (options?.openInNewWindow) {
+        if (shouldOpenNewWin) {
           const updated = prevSavedSnap
             ? prev.map((w) => (w.id === prevSavedSnap.id ? prevSavedSnap : w))
             : prev;
@@ -2686,7 +2815,7 @@ export function App() {
         return prev.map((w) => (w.id === newWinId ? newSnap : w));
       });
       setActiveWindowId(newWinId);
-      if (options?.openInNewWindow) {
+      if (shouldOpenNewWin && studyWindows.length > 0) {
         showToast(`Nuevo estudio abierto en ventana #${studyWindows.length + 1}`);
       }
 
@@ -2812,11 +2941,30 @@ export function App() {
         handleLockSession('vault');
         return;
       }
+      if (!restoreSnapshot && hasStudy && studyWindows.length > 0) {
+        const existingWin = studyWindows.find(
+          (w) => w.volume.meta.studyInstanceUid === studyUid
+        );
+        if (existingWin) {
+          handleSelectStudyWindow(existingWin.id);
+          showToast(`Ventana de "${existingWin.title}" enfocada`);
+          return;
+        }
+      }
       const series = await loadStudyFromLibrary(studyUid);
       if (series.length === 0) {
         showToast('El estudio no contiene series en la biblioteca local');
         return;
       }
+      const openingNewTab = hasStudy && studyWindows.length > 0 && !restoreSnapshot;
+      const prevSavedSnap =
+        openingNewTab && activeWindowId
+          ? buildCurrentWindowSnapshot(
+              activeWindowId,
+              studyWindows.find((w) => w.id === activeWindowId)
+            )
+          : null;
+
       setLoadedSeries(series);
       for (const s of series) {
         volumeMemoryCache.set(s.seriesUid, s.volume, getVolumeByteSize(s.volume));
@@ -2843,6 +2991,70 @@ export function App() {
             : target.seriesUid
       );
       applyVolume(target.volume, target.seriesUid);
+
+      if (openingNewTab) {
+        const newWinId = `win-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const newSnap: StudyWindowSnapshot = {
+          id: newWinId,
+          title: target.volume.meta.patient || target.volume.meta.study || 'Estudio DICOM',
+          subtitle: target.volume.meta.study || target.seriesDesc || '',
+          modality: target.volume.meta.modality || target.modality || 'CT',
+          loadedSeries: series,
+          activeSeriesUid: target.seriesUid,
+          compareSeriesUid: series.length > 1 ? series[1].seriesUid : null,
+          fusionSeriesUid: series.length > 1 ? series[1].seriesUid : target.seriesUid,
+          volume: target.volume,
+          pos: {
+            x: Math.floor(target.volume.nx / 2),
+            y: Math.floor(target.volume.ny / 2),
+            z: Math.floor(target.volume.nz / 2)
+          },
+          ww: target.volume.meta.defaultWW ?? 400,
+          wl: target.volume.meta.defaultWL ?? 40,
+          lutShape: 'linear',
+          invert: false,
+          colormap: 'gray',
+          projMode: 'thin',
+          slabMm: 10,
+          obliqueDeg: 0,
+          obliqueTiltDeg: 0,
+          layout: 'mprStrip',
+          enabled3D: false,
+          activeView: 'axial',
+          lengths: [],
+          angles: [],
+          cobbAngles: [],
+          recistMeasures: [],
+          rois: [],
+          probes: [],
+          textAnnotations: [],
+          shutterBoxes: [],
+          keyImages: [],
+          segments: [],
+          maskData: null,
+          importedSrDocs: [],
+          importedRtRois: [],
+          calibration: null,
+          measurements3D: [],
+          aiFindings: [],
+          floatingRect: {
+            x: 24 + (studyWindows.length % 5) * 38,
+            y: 18 + (studyWindows.length % 5) * 32,
+            w: 510,
+            h: 395,
+            zIndex: ++nextZIndexRef.current
+          },
+          tilePlane: 'axial'
+        };
+        setStudyWindows((prev) => {
+          const updated = prevSavedSnap
+            ? prev.map((w) => (w.id === prevSavedSnap.id ? prevSavedSnap : w))
+            : prev;
+          return [...updated, newSnap];
+        });
+        setActiveWindowId(newWinId);
+      }
+
       if (restoreSnapshot) {
         setWW(restoreSnapshot.ww);
         setWL(restoreSnapshot.wl);
@@ -2897,7 +3109,19 @@ export function App() {
       );
       recordAudit('LIBRARY_OPEN', `${series.length} serie(s) (${restoreSnapshot ? 'sesión' : 'manual'})`);
     },
-    [security, handleLockSession, applyVolume, showToast, handleChangeSecurity, recordAudit]
+    [
+      security,
+      hasStudy,
+      studyWindows,
+      activeWindowId,
+      buildCurrentWindowSnapshot,
+      handleSelectStudyWindow,
+      handleLockSession,
+      applyVolume,
+      showToast,
+      handleChangeSecurity,
+      recordAudit
+    ]
   );
 
   const handleCloseSessionAndClear = useCallback(() => {
@@ -4647,6 +4871,27 @@ export function App() {
               void handleToggleElementFullscreen(mainStageRef.current);
             }
           },
+          ...(detachedWindows.length > 0
+            ? [
+                { type: 'separator' as const },
+                ...detachedWindows.map((dw, idx) => ({
+                  type: 'item' as const,
+                  id: `win-focus-det-${dw.channelId}`,
+                  label: `Enfocar externa #${idx + 1}: ${dw.title}`,
+                  onSelect: () => {
+                    void handleFocusDetachedWindow(dw.channelId);
+                  }
+                })),
+                {
+                  type: 'item' as const,
+                  id: 'win-close-all-detached',
+                  label: `Cerrar todas las ventanas externas (${detachedWindows.length})`,
+                  onSelect: () => {
+                    void handleCloseAllDetachedWindows();
+                  }
+                }
+              ]
+            : []),
           { type: 'separator' },
           {
             type: 'item',
@@ -4789,7 +5034,10 @@ export function App() {
       handleCloseStudyWindow,
       handleDetachView,
       handleDetachStudyWindow,
-      handleToggleElementFullscreen
+      handleToggleElementFullscreen,
+      detachedWindows,
+      handleFocusDetachedWindow,
+      handleCloseAllDetachedWindows
     ]
   );
 
@@ -5519,6 +5767,13 @@ export function App() {
                 ? 'Coronal'
                 : 'Sagital'
         }
+        detachedWindows={detachedWindows}
+        onFocusDetachedWindow={(channelId) => {
+          void handleFocusDetachedWindow(channelId);
+        }}
+        onCloseDetachedWindow={(channelId) => {
+          void handleCloseDetachedWindow(channelId);
+        }}
         cine4DInfo={
           cine4DPhaseUids.length >= 2
             ? {

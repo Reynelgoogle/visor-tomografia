@@ -70,6 +70,8 @@ export const DetachedViewApp: React.FC<DetachedViewAppProps> = ({ channelId }) =
   const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const localSeqRef = useRef<number>(900_000);
 
+  const initializedViewRef = useRef<boolean>(Boolean(session));
+
   // Sync window title with detached study/view
   useEffect(() => {
     if (!session) return;
@@ -80,10 +82,11 @@ export const DetachedViewApp: React.FC<DetachedViewAppProps> = ({ channelId }) =
 
   // Keep local ViewName synced when snapshot first arrives
   useEffect(() => {
-    if (session?.view && !timedOut) {
-      setActiveView((cur) => (cur ? cur : session.view));
+    if (session?.view && !initializedViewRef.current) {
+      initializedViewRef.current = true;
+      setActiveView(session.view);
     }
-  }, [session?.view, timedOut]);
+  }, [session?.view]);
 
   const sendSyncPatch = useCallback(
     (patch: DetachedSyncPatch) => {

@@ -16,6 +16,7 @@ import {
   X
 } from 'lucide-react';
 import type { StudyWindowSnapshot, WindowArrangementMode } from '../types/dicom';
+import type { DetachedWindowSummary } from '../utils/detachedWindowBridge';
 
 interface StudyWorkspaceBarProps {
   windows: StudyWindowSnapshot[];
@@ -34,6 +35,9 @@ interface StudyWorkspaceBarProps {
   onDetachActiveView?: () => void;
   onToggleActiveFullscreen?: () => void;
   activeViewLabel?: string;
+  detachedWindows?: DetachedWindowSummary[];
+  onFocusDetachedWindow?: (channelId: string) => void;
+  onCloseDetachedWindow?: (channelId: string) => void;
   cine4DInfo?: {
     playing: boolean;
     phaseIdx: number;
@@ -61,9 +65,12 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
   onDetachActiveView,
   onToggleActiveFullscreen,
   activeViewLabel,
+  detachedWindows = [],
+  onFocusDetachedWindow,
+  onCloseDetachedWindow,
   cine4DInfo
 }) => {
-  if (windows.length === 0) return null;
+  if (windows.length === 0 && detachedWindows.length === 0) return null;
 
   const modes: Array<{ id: WindowArrangementMode; label: string; title: string; icon: React.ReactNode }> = [
     {
@@ -273,6 +280,41 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
                 <span className="hidden lg:inline">Pantalla completa</span>
               </button>
             )}
+          </div>
+        )}
+
+        {detachedWindows.length > 0 && (
+          <div className="inline-flex items-center gap-1 pl-1.5 border-l border-[#D4CFC2]">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[#555963] whitespace-nowrap">
+              Externas ({detachedWindows.length}):
+            </span>
+            {detachedWindows.map((dw) => (
+              <div
+                key={dw.channelId}
+                className="inline-flex items-center gap-0.5 pl-1.5 pr-0.5 py-0.5 rounded border border-[#24406F]/40 bg-[#FBFAF6] text-[11px] text-[#24406F] shadow-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => onFocusDetachedWindow?.(dw.channelId)}
+                  title={`Traer al frente ventana "${dw.title}"`}
+                  className="font-medium hover:underline truncate max-w-[120px]"
+                >
+                  {dw.view === 'volume'
+                    ? '3D'
+                    : dw.kind === 'study'
+                      ? dw.title
+                      : dw.view.charAt(0).toUpperCase() + dw.view.slice(1)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCloseDetachedWindow?.(dw.channelId)}
+                  title="Cerrar esta ventana externa"
+                  className="p-0.5 rounded text-[#7A7E88] hover:text-rose-700 hover:bg-rose-100/70"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>

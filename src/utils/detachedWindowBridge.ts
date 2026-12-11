@@ -189,6 +189,28 @@ export async function toggleTargetFullscreen(
   return 'failed';
 }
 
+export interface DetachedWindowSummary {
+  channelId: string;
+  label: string;
+  title: string;
+  view: ViewName;
+  kind: 'viewport' | 'study';
+  mode: 'tauri' | 'popup';
+}
+
+let nextDetachedSeq = 1;
+
+export function createDetachedIds(prefix: string): { channelId: string; label: string; seq: number } {
+  const seq = nextDetachedSeq++;
+  const stamp = `${seq}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '');
+  return {
+    seq,
+    channelId: `det_${safePrefix}_${stamp}`,
+    label: `detached-${safePrefix}-${stamp}`
+  };
+}
+
 export async function openDetachedOsOrPopupWindow(params: {
   channelId: string;
   label: string;
@@ -196,10 +218,12 @@ export async function openDetachedOsOrPopupWindow(params: {
   width?: number;
   height?: number;
   fullscreen?: boolean;
-}): Promise<{ ok: boolean; mode: 'tauri' | 'popup' | 'blocked' }> {
+  cascadeIndex?: number;
+}): Promise<{ ok: boolean; mode: 'tauri' | 'popup' | 'blocked'; popup?: Window }> {
   const width = params.width ?? 1040;
   const height = params.height ?? 780;
   const fullscreen = Boolean(params.fullscreen);
+  const cascadeIndex = params.cascadeIndex ?? 0;
 
   if (isTauri()) {
     try {
@@ -209,7 +233,8 @@ export async function openDetachedOsOrPopupWindow(params: {
         channelId: params.channelId,
         width,
         height,
-        fullscreen
+        fullscreen,
+        cascadeIndex
       });
       return { ok: true, mode: 'tauri' };
     } catch (err) {
@@ -225,7 +250,19 @@ export async function openDetachedOsOrPopupWindow(params: {
     ...(fullscreen ? { fs: '1' } : {})
   });
   const url = `${base}?${qs.toString()}`;
-  const features = `popup=yes,width=${Math.round(width)},height=${Math.round(height)},resizable=yes,scrollbars=no`;
+
+  // Stagger popup windows so multiple open views are visible side-by-side instead of directly overlapping
+  const slot = cascadeIndex % 6;
+  const availW = typeof window.screen?.availWidth === 'number' ? window.screen.availWidth : 1440;
+  const availH = typeof window.screen?.availHeight === 'number' ? window.screen.availHeight : 900;
+  const w = Math.min(Math.round(width), Math.max(560, availW - 80));
+  const h = Math.min(Math.round(height), Math.max(440, availH - 90));
+  const baseLeft = typeof window.screenX === 'number' ? window.screenX + 48 : 60;
+  const baseTop = typeof window.screenY === 'number' ? window.screenY + 48 : 50;
+  const left = Math.max(0, Math.min(Math.max(0, availW - w), baseLeft + slot * 44));
+  const top = Math.max(0, Math.min(Math.max(0, availH - h), baseTop + slot * 36));
+
+  const features = `popup=yes,width=${w},height=${h},left=${Math.round(left)},top=${Math.round(top)},resizable=yes,scrollbars=no`;
   const popup = window.open(url, `visor_${params.channelId}`, features);
   if (!popup || popup.closed) {
     return { ok: false, mode: 'blocked' };
@@ -235,7 +272,61 @@ export async function openDetachedOsOrPopupWindow(params: {
   } catch {
     // Ignore cross-window focus restriction
   }
-  return { ok: true, mode: 'popup' };
+  return { ok: true, mode: 'popup', popup };
+}
+
+export async function focusDetachedWindow(params: {
+  label: string;
+  mode: 'tauri' | 'popup';
+  popup?: Window | null;
+}): Promise<boolean> {
+  if (params.mode === 'tauri' && isTauri()) {
+    try {
+      return await invoke<boolean>('focus_detached_window', { label: params.label });
+    } catch {
+      return false;
+    }
+  }
+  if (params.popup && !params.popup.closed) {
+    try {
+      params.popup.focus();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function closeDetachedWindowByTarget(params: {
+  label: string;
+  mode: 'tauri' | 'popup';
+  popup?: Window | null;
+}): Promise<void> {
+  if (params.mode === 'tauri' && isTauri()) {
+    try {
+      await invoke('close_detached_window', { label: params.label });
+      return;
+    } catch {
+      // Ignore
+    }
+  }
+  if (params.popup && !params.popup.closed) {
+    try {
+      params.popup.close();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export async function listTauriDetachedLabels(): Promise<string[] | null> {
+  if (!isTauri()) return null;
+  try {
+    return await invoke<string[]>('list_detached_windows');
+  } catch {
+    return null;
+  }
 }
 
 export async function closeCurrentDetachedWindow(): Promise<void> {
