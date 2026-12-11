@@ -51,6 +51,7 @@ import type { CompanionImportResult } from './dicom/dicomCompanionReader';
 import type { importAnnotationsFromXml } from './dicom/dicomPackageExporter';
 import type { PaletteCommand } from './components/CommandPaletteModal';
 import { DesktopMenuBar, type TopMenuGroup } from './components/DesktopMenuBar';
+import { LockScreenOverlay } from './components/LockScreenOverlay';
 import type { OptionsModalTab } from './components/OptionsModal';
 import { RoiHistogramSpark } from './components/RoiHistogramSpark';
 import type { SecurityHubTab } from './components/SecurityHubModal';
@@ -83,9 +84,6 @@ const ExportReportModal = lazy(() =>
 );
 const FusionView = lazy(() =>
   import('./components/FusionView').then((m) => ({ default: m.FusionView }))
-);
-const LockScreenOverlay = lazy(() =>
-  import('./components/LockScreenOverlay').then((m) => ({ default: m.LockScreenOverlay }))
 );
 const MultiWindowGrid = lazy(() =>
   import('./components/MultiWindowGrid').then((m) => ({ default: m.MultiWindowGrid }))
@@ -7072,19 +7070,17 @@ export function App() {
       )}
 
       {locked && (
-        <Suspense fallback={null}>
-          <LockScreenOverlay
-            open={locked}
-            lang={lang}
-            security={security}
-            reason={lockReason}
-            onUnlock={() => {
-              setLocked(false);
-              recordAudit('SESSION_UNLOCK', 'Sesión desbloqueada');
-            }}
-            onCloseSessionAndClear={handleCloseSessionAndClear}
-          />
-        </Suspense>
+        <LockScreenOverlay
+          open={locked}
+          lang={lang}
+          security={security}
+          reason={lockReason}
+          onUnlock={() => {
+            setLocked(false);
+            recordAudit('SESSION_UNLOCK', 'Sesión desbloqueada');
+          }}
+          onCloseSessionAndClear={handleCloseSessionAndClear}
+        />
       )}
 
       {optionsModalOpen && (

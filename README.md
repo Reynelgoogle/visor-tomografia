@@ -106,6 +106,10 @@ Al habilitar actualizaciones firmadas (*auto-updater*) en el futuro, genera un p
 - [Configuración PACS, DICOMweb y Worklist](docs/PACS_SETUP.md)
 - [Changelog](CHANGELOG.md)
 
+## Licencias de terceros
+
+Las tipografías Manrope, IBM Plex Mono e Instrument Serif se distribuyen bajo SIL Open Font License 1.1. Los textos completos están en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y en `public/licenses/`.
+
 ## Autor, contacto y apoyo
 
 - **Autor**: Reynel Busto

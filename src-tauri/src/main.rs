@@ -45,14 +45,19 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             // Respaldo de seguridad: si WebView2 tarda o falla al montar React,
-            // hace visible el splash HTML tras 2,5 s para que el usuario no piense que no abrió.
+            // muestra el splash HTML en cuanto la ventana exista. Reintenta hasta 30 s
+            // porque a los 2,5 s la ventana puede no estar registrada todavía.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(2500));
-                if let Some(window) = handle.get_webview_window("main") {
-                    if !window.is_visible().unwrap_or(true) {
-                        let _ = window.show();
+                for _ in 0..60 {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        if !window.is_visible().unwrap_or(false) {
+                            let _ = window.show();
+                        }
+                        break;
                     }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                 }
             });
             Ok(())
