@@ -2,6 +2,8 @@ import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crop,
   Eraser,
+  ExternalLink,
+  Fullscreen,
   Maximize2,
   Minimize2,
   MousePointer2,
@@ -10,6 +12,7 @@ import {
   Scissors,
   Undo2
 } from 'lucide-react';
+import { toggleTargetFullscreen } from '../utils/detachedWindowBridge';
 import type {
   Camera3DState,
   ClipBox,
@@ -68,6 +71,9 @@ interface Viewport3DProps {
   mprCutFlip?: boolean;
   onMprCutModeChange?: (mode: MprCut3DMode) => void;
   onMprCutFlipToggle?: () => void;
+  onDetach?: () => void;
+  onToggleFullscreen?: (el: HTMLElement | null) => void;
+  isFullscreen?: boolean;
 }
 
 const VERTEX_SHADER = `#version 300 es
@@ -597,8 +603,12 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
   mprCutMode = 'none',
   mprCutFlip = false,
   onMprCutModeChange,
-  onMprCutFlipToggle
+  onMprCutFlipToggle,
+  onDetach,
+  onToggleFullscreen,
+  isFullscreen = false
 }) => {
+  const sectionRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lassoCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -1427,6 +1437,7 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       className={`flex flex-col bg-black rounded-lg overflow-hidden min-h-0 min-w-0 border transition-colors ${
         isActive ? 'border-[#9A6A1E]' : 'border-[#DEDAD0]'
       }`}
@@ -1456,11 +1467,40 @@ const Viewport3DInner: React.FC<Viewport3DProps> = ({
             e.stopPropagation();
             onToggleExpand();
           }}
-          title={isExpanded ? 'Volver a rejilla' : 'Ampliar vista 3D'}
+          title={isExpanded ? 'Volver a rejilla' : 'Ampliar vista 3D dentro de la app'}
           className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#9A6A1E] transition-colors"
         >
           {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
         </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onToggleFullscreen) onToggleFullscreen(sectionRef.current);
+            else void toggleTargetFullscreen(sectionRef.current);
+          }}
+          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : 'Abrir vista 3D en pantalla completa'}
+          className={`p-1 rounded border transition-colors ${
+            isFullscreen
+              ? 'border-[#9A6A1E] bg-[#9A6A1E] text-white'
+              : 'border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#9A6A1E]'
+          }`}
+        >
+          <Fullscreen className="w-3 h-3" />
+        </button>
+        {onDetach && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDetach();
+            }}
+            title="Sacar vista 3D a ventana externa independiente (multi-monitor)"
+            className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#9A6A1E] transition-colors"
+          >
+            <ExternalLink className="w-3 h-3" />
+          </button>
+        )}
         <button
           type="button"
           onClick={(e) => {

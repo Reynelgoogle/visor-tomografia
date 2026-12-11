@@ -1,6 +1,8 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ExternalLink,
   FlipHorizontal2,
+  Fullscreen,
   Maximize2,
   Minimize2,
   RotateCw,
@@ -8,6 +10,7 @@ import {
   ScanSearch,
   Star
 } from 'lucide-react';
+import { toggleTargetFullscreen } from '../utils/detachedWindowBridge';
 import type {
   AngleMeasurement,
   AnnotationKind,
@@ -123,6 +126,9 @@ interface Viewport2DProps {
   onCalibrateLine?: (measuredMm: number, realMm: number) => void;
   onResetCalibration?: () => void;
   onToggleKeyImage?: (plane: Plane2D, slice: number) => void;
+  onDetach?: (plane: Plane2D) => void;
+  onToggleFullscreen?: (el: HTMLElement | null) => void;
+  isFullscreen?: boolean;
 }
 
 const PLANE_META: Record<Plane2D, { title: string; color: string }> = {
@@ -223,8 +229,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   onMagnifierZoomChange,
   onCalibrateLine,
   onResetCalibration,
-  onToggleKeyImage
+  onToggleKeyImage,
+  onDetach,
+  onToggleFullscreen,
+  isFullscreen = false
 }) => {
+  const sectionRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const imgCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -2144,6 +2154,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       className={`flex flex-col bg-black rounded-lg overflow-hidden min-h-0 min-w-0 border transition-colors ${
         isActive ? 'border-opacity-100' : 'border-[#DEDAD0]'
       }`}
@@ -2270,11 +2281,40 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             e.stopPropagation();
             onToggleExpand(plane);
           }}
-          title={isExpanded ? 'Volver a rejilla' : `Ampliar vista ${meta.title}`}
+          title={isExpanded ? 'Volver a rejilla' : `Ampliar vista ${meta.title} dentro de la app`}
           className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#2E4F80] hover:border-[#24406F]/50 transition-colors"
         >
           {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
         </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onToggleFullscreen) onToggleFullscreen(sectionRef.current);
+            else void toggleTargetFullscreen(sectionRef.current);
+          }}
+          title={isFullscreen ? 'Salir de pantalla completa (Esc)' : `Abrir vista ${meta.title} en pantalla completa`}
+          className={`p-1 rounded border transition-colors ${
+            isFullscreen
+              ? 'border-[#24406F] bg-[#24406F] text-[#FBFAF6]'
+              : 'border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#2E4F80] hover:border-[#24406F]/50'
+          }`}
+        >
+          <Fullscreen className="w-3 h-3" />
+        </button>
+        {onDetach && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDetach(plane);
+            }}
+            title={`Sacar vista ${meta.title} a ventana externa independiente (multi-monitor)`}
+            className="p-1 rounded border border-[#DEDAD0] bg-[#F0EDE5]/60 text-[#6A6E78] hover:text-[#2E4F80] hover:border-[#24406F]/50 transition-colors"
+          >
+            <ExternalLink className="w-3 h-3" />
+          </button>
+        )}
       </div>
 
       <div

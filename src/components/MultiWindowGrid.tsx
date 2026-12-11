@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderPlus, Maximize2, Plus, RotateCcw, X } from 'lucide-react';
+import { ExternalLink, FolderPlus, Fullscreen, Maximize2, Plus, RotateCcw, X } from 'lucide-react';
+import { toggleTargetFullscreen } from '../utils/detachedWindowBridge';
 import type {
   FloatingWindowRect,
   Plane2D,
@@ -24,6 +25,8 @@ interface MultiWindowGridProps {
   onSelectSeriesInWindow: (windowId: string, seriesUid: string) => void;
   onNewWindowFiles: () => void;
   onNewWindowFolder: () => void;
+  onDetachWindow?: (id: string) => void;
+  onFullscreenWindow?: (id: string, el: HTMLElement | null) => void;
 }
 
 interface SubWindowCardProps {
@@ -39,6 +42,8 @@ interface SubWindowCardProps {
   onUpdate: (patch: Partial<StudyWindowSnapshot>) => void;
   onScrollSlice: (plane: Plane2D, nextSlice: number, normPos: number) => void;
   onSelectSeries: (seriesUid: string) => void;
+  onDetach?: () => void;
+  onFullscreen?: (el: HTMLElement | null) => void;
 }
 
 const StudySubWindowCard: React.FC<SubWindowCardProps> = ({
@@ -53,9 +58,12 @@ const StudySubWindowCard: React.FC<SubWindowCardProps> = ({
   onClose,
   onUpdate,
   onScrollSlice,
-  onSelectSeries
+  onSelectSeries,
+  onDetach,
+  onFullscreen
 }) => {
   const plane: Plane2D = win.tilePlane ?? 'axial';
+  const cardRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const offRef = useRef<HTMLCanvasElement | null>(null);
@@ -305,6 +313,7 @@ const StudySubWindowCard: React.FC<SubWindowCardProps> = ({
 
   return (
     <section
+      ref={cardRef}
       onPointerDown={onFocus}
       style={
         floatRect
@@ -385,11 +394,32 @@ const StudySubWindowCard: React.FC<SubWindowCardProps> = ({
           <button
             type="button"
             onClick={onMaximize}
-            title="Abrir estudio en modo completo (MPR + 3D + herramientas)"
+            title="Abrir estudio completo en pestaña principal (MPR + 3D + herramientas)"
             className="p-1 ml-0.5 rounded text-[#555963] hover:text-[#24406F] hover:bg-[#FBFAF6]"
           >
             <Maximize2 className="w-3 h-3" />
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (onFullscreen) onFullscreen(cardRef.current);
+              else void toggleTargetFullscreen(cardRef.current);
+            }}
+            title="Abrir esta ventana en pantalla completa (Esc para salir)"
+            className="p-1 rounded text-[#555963] hover:text-[#24406F] hover:bg-[#FBFAF6]"
+          >
+            <Fullscreen className="w-3 h-3" />
+          </button>
+          {onDetach && (
+            <button
+              type="button"
+              onClick={onDetach}
+              title="Sacar estudio a ventana externa independiente (multi-monitor)"
+              className="p-1 rounded text-[#555963] hover:text-[#24406F] hover:bg-[#FBFAF6]"
+            >
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -494,7 +524,9 @@ export const MultiWindowGrid: React.FC<MultiWindowGridProps> = ({
   onScrollSlice,
   onSelectSeriesInWindow,
   onNewWindowFiles,
-  onNewWindowFolder
+  onNewWindowFolder,
+  onDetachWindow,
+  onFullscreenWindow
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -525,6 +557,10 @@ export const MultiWindowGrid: React.FC<MultiWindowGridProps> = ({
               onScrollSlice(win.id, plane, nextSlice, normPos)
             }
             onSelectSeries={(uid) => onSelectSeriesInWindow(win.id, uid)}
+            onDetach={onDetachWindow ? () => onDetachWindow(win.id) : undefined}
+            onFullscreen={
+              onFullscreenWindow ? (el) => onFullscreenWindow(win.id, el) : undefined
+            }
           />
         ))}
       </div>
@@ -559,6 +595,10 @@ export const MultiWindowGrid: React.FC<MultiWindowGridProps> = ({
             onScrollSlice(win.id, plane, nextSlice, normPos)
           }
           onSelectSeries={(uid) => onSelectSeriesInWindow(win.id, uid)}
+          onDetach={onDetachWindow ? () => onDetachWindow(win.id) : undefined}
+          onFullscreen={
+            onFullscreenWindow ? (el) => onFullscreenWindow(win.id, el) : undefined
+          }
         />
       ))}
 

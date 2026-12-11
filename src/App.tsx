@@ -235,6 +235,15 @@ import { createIdentityTransform } from './utils/registrationEngine';
 import { loadAppLanguage, saveAppLanguage, t } from './i18n/translations';
 import { loadShortcuts, matchesShortcut } from './utils/shortcuts';
 import { getVolumeByteSize, volumeMemoryCache } from './utils/volumeLruCache';
+import {
+  createDetachedChannel,
+  openDetachedOsOrPopupWindow,
+  toggleTargetFullscreen,
+  WINDOW_INSTANCE_ID,
+  type DetachedBridgeMessage,
+  type DetachedSessionPayload,
+  type DetachedSyncPatch
+} from './utils/detachedWindowBridge';
 
 const DEFAULT_CLIP_BOX: ClipBox = {
   xMin: 0,
@@ -1587,6 +1596,398 @@ export function App() {
     () => setLayout((cur) => (cur === 'volume' ? 'quad' : 'volume')),
     []
   );
+
+  // Detached multi-monitor windows (Tauri OS WebviewWindow + Browser popup) + live BroadcastChannel sync
+  const detachedSessionsRef = useRef<Map<string, DetachedSessionPayload>>(new Map());
+  const detachedChannelRef = useRef<BroadcastChannel | null>(null);
+  const suppressDetachedEchoRef = useRef<boolean>(false);
+  const mainStageRef = useRef<HTMLElement | null>(null);
+  const [isFullscreenActive, setIsFullscreenActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreenActive(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const buildDetachedPayload = useCallback(
+    (
+      channelId: string,
+      kind: 'viewport' | 'study',
+      view: ViewName,
+      snap?: StudyWindowSnapshot
+    ): DetachedSessionPayload => {
+      if (snap) {
+        return {
+          channelId,
+          kind,
+          view,
+          studyWindowId: snap.id,
+          title: snap.title,
+          subtitle: snap.subtitle,
+          volume: snap.volume,
+          pos: snap.pos,
+          ww: snap.ww,
+          wl: snap.wl,
+          lutShape: snap.lutShape,
+          invert: snap.invert,
+          colormap: snap.colormap,
+          projMode: snap.projMode,
+          slabMm: snap.slabMm,
+          obliqueDeg: snap.obliqueDeg,
+          obliqueTiltDeg: snap.obliqueTiltDeg,
+          interpolation,
+          showCrosshairs,
+          showOverlays: prefs.showViewportOverlays,
+          transforms,
+          lengths: snap.lengths,
+          angles: snap.angles,
+          cobbAngles: snap.cobbAngles,
+          recistMeasures: snap.recistMeasures,
+          rois: snap.rois,
+          probes: snap.probes,
+          textAnnotations: snap.textAnnotations,
+          shutterBoxes: snap.shutterBoxes,
+          importedRtRois: snap.importedRtRois,
+          segments: snap.segments,
+          segMaskData: snap.maskData ? new Uint8Array(snap.maskData) : null,
+          camera3D,
+          settings3D,
+          clipBox,
+          mprCutMode,
+          mprCutFlip,
+          petSuvParams: snap.volume.meta.modality === 'PT' ? petSuvParams : null,
+          anonymize
+        };
+      }
+      return {
+        channelId,
+        kind,
+        view,
+        studyWindowId: activeWindowId ?? undefined,
+        title: volume.meta.patient || volume.meta.study || 'Estudio DICOM',
+        subtitle: volume.meta.study || volume.meta.series || '',
+        volume,
+        pos,
+        ww,
+        wl,
+        lutShape,
+        invert,
+        colormap,
+        projMode,
+        slabMm,
+        obliqueDeg,
+        obliqueTiltDeg,
+        interpolation,
+        showCrosshairs,
+        showOverlays: prefs.showViewportOverlays,
+        transforms,
+        lengths,
+        angles,
+        cobbAngles,
+        recistMeasures,
+        rois,
+        probes,
+        textAnnotations,
+        shutterBoxes,
+        importedRtRois,
+        segments,
+        segMaskData: segMaskRef.current ? new Uint8Array(segMaskRef.current.data) : null,
+        camera3D,
+        settings3D,
+        clipBox,
+        mprCutMode,
+        mprCutFlip,
+        petSuvParams: volume.meta.modality === 'PT' ? petSuvParams : null,
+        anonymize
+      };
+    },
+    [
+      activeWindowId,
+      volume,
+      pos,
+      ww,
+      wl,
+      lutShape,
+      invert,
+      colormap,
+      projMode,
+      slabMm,
+      obliqueDeg,
+      obliqueTiltDeg,
+      interpolation,
+      showCrosshairs,
+      prefs.showViewportOverlays,
+      transforms,
+      lengths,
+      angles,
+      cobbAngles,
+      recistMeasures,
+      rois,
+      probes,
+      textAnnotations,
+      shutterBoxes,
+      importedRtRois,
+      segments,
+      camera3D,
+      settings3D,
+      clipBox,
+      mprCutMode,
+      mprCutFlip,
+      petSuvParams,
+      anonymize
+    ]
+  );
+
+  const applyDetachedSyncPatch = useCallback(
+    (channelId: string, patch: DetachedSyncPatch, senderId: string) => {
+      if (senderId === WINDOW_INSTANCE_ID) return;
+      const entry = detachedSessionsRef.current.get(channelId);
+      if (!entry) return;
+      if (entry.studyWindowId && entry.studyWindowId !== activeWindowId) return;
+
+      suppressDetachedEchoRef.current = true;
+      try {
+        if (patch.pos) setPos(patch.pos);
+        if (typeof patch.ww === 'number') setWW(patch.ww);
+        if (typeof patch.wl === 'number') setWL(patch.wl);
+        if (patch.lutShape) setLutShape(patch.lutShape);
+        if (typeof patch.invert === 'boolean') setInvert(patch.invert);
+        if (patch.colormap) setColormap(patch.colormap);
+        if (patch.projMode) setProjMode(patch.projMode);
+        if (typeof patch.slabMm === 'number') setSlabMm(patch.slabMm);
+        if (typeof patch.obliqueDeg === 'number') setObliqueDeg(patch.obliqueDeg);
+        if (typeof patch.obliqueTiltDeg === 'number') setObliqueTiltDeg(patch.obliqueTiltDeg);
+        if (typeof patch.showCrosshairs === 'boolean') setShowCrosshairs(patch.showCrosshairs);
+        if (patch.transforms) setTransforms(patch.transforms);
+        if (patch.camera3D) setCamera3D(patch.camera3D);
+        if (patch.settings3D) setSettings3D(patch.settings3D);
+        if (patch.clipBox) setClipBox(patch.clipBox);
+        if (patch.mprCutMode) setMprCutMode(patch.mprCutMode);
+        if (typeof patch.mprCutFlip === 'boolean') setMprCutFlip(patch.mprCutFlip);
+        if (patch.addLength) handleAddLength(patch.addLength);
+        if (patch.addAngle) handleAddAngle(patch.addAngle);
+        if (patch.addRoi) handleAddRoi(patch.addRoi);
+        if (patch.addProbe) handleAddProbe(patch.addProbe);
+        if (patch.addAnnotation) handleAddAnnotation(patch.addAnnotation);
+        if (patch.addCobb) handleAddCobb(patch.addCobb);
+        if (patch.addRecist) handleAddRecist(patch.addRecist);
+      } finally {
+        window.setTimeout(() => {
+          suppressDetachedEchoRef.current = false;
+        }, 0);
+      }
+    },
+    [
+      activeWindowId,
+      handleAddLength,
+      handleAddAngle,
+      handleAddRoi,
+      handleAddProbe,
+      handleAddAnnotation,
+      handleAddCobb,
+      handleAddRecist
+    ]
+  );
+
+  const applyDetachedSyncRef = useRef(applyDetachedSyncPatch);
+  applyDetachedSyncRef.current = applyDetachedSyncPatch;
+  const buildDetachedPayloadRef = useRef(buildDetachedPayload);
+  buildDetachedPayloadRef.current = buildDetachedPayload;
+
+  useEffect(() => {
+    window.__VISOR_DETACHED_GET__ = (id) => detachedSessionsRef.current.get(id);
+    window.__VISOR_DETACHED_SYNC__ = (id, patch, senderId) =>
+      applyDetachedSyncRef.current(id, patch, senderId);
+    window.__VISOR_DETACHED_CLOSED__ = (id) => {
+      detachedSessionsRef.current.delete(id);
+    };
+
+    const ch = createDetachedChannel();
+    detachedChannelRef.current = ch;
+
+    const onMsg = (ev: MessageEvent<DetachedBridgeMessage>) => {
+      const msg = ev.data;
+      if (!msg || msg.senderId === WINDOW_INSTANCE_ID) return;
+      if (msg.type === 'HELLO') {
+        const stored = detachedSessionsRef.current.get(msg.channelId);
+        if (!stored) return;
+        const fresh =
+          !stored.studyWindowId || stored.studyWindowId === activeWindowId
+            ? buildDetachedPayloadRef.current(stored.channelId, stored.kind, stored.view)
+            : stored;
+        detachedSessionsRef.current.set(msg.channelId, fresh);
+        ch?.postMessage({
+          type: 'SNAPSHOT',
+          channelId: msg.channelId,
+          senderId: WINDOW_INSTANCE_ID,
+          payload: fresh
+        } satisfies DetachedBridgeMessage);
+      } else if (msg.type === 'SYNC') {
+        applyDetachedSyncRef.current(msg.channelId, msg.patch, msg.senderId);
+      } else if (msg.type === 'CLOSED') {
+        detachedSessionsRef.current.delete(msg.channelId);
+      }
+    };
+
+    ch?.addEventListener('message', onMsg);
+    return () => {
+      ch?.removeEventListener('message', onMsg);
+      ch?.close();
+      detachedChannelRef.current = null;
+      delete window.__VISOR_DETACHED_GET__;
+      delete window.__VISOR_DETACHED_SYNC__;
+      delete window.__VISOR_DETACHED_CLOSED__;
+    };
+  }, [activeWindowId]);
+
+  // Outbound live sync from main workstation to any open detached windows of the active study
+  useEffect(() => {
+    if (detachedSessionsRef.current.size === 0 || suppressDetachedEchoRef.current) return;
+    const ch = detachedChannelRef.current;
+    if (!ch) return;
+    const patch: DetachedSyncPatch = {
+      pos,
+      ww,
+      wl,
+      lutShape,
+      invert,
+      colormap,
+      projMode,
+      slabMm,
+      obliqueDeg,
+      obliqueTiltDeg,
+      showCrosshairs,
+      showOverlays: prefs.showViewportOverlays,
+      transforms,
+      camera3D,
+      settings3D,
+      clipBox,
+      mprCutMode,
+      mprCutFlip
+    };
+    for (const [channelId, entry] of detachedSessionsRef.current.entries()) {
+      if (entry.studyWindowId && entry.studyWindowId !== activeWindowId) continue;
+      detachedSessionsRef.current.set(channelId, { ...entry, ...patch });
+      ch.postMessage({
+        type: 'SYNC',
+        channelId,
+        senderId: WINDOW_INSTANCE_ID,
+        patch
+      } satisfies DetachedBridgeMessage);
+    }
+  }, [
+    activeWindowId,
+    pos,
+    ww,
+    wl,
+    lutShape,
+    invert,
+    colormap,
+    projMode,
+    slabMm,
+    obliqueDeg,
+    obliqueTiltDeg,
+    showCrosshairs,
+    prefs.showViewportOverlays,
+    transforms,
+    camera3D,
+    settings3D,
+    clipBox,
+    mprCutMode,
+    mprCutFlip
+  ]);
+
+  const handleDetachView = useCallback(
+    async (view: ViewName, fullscreen = false) => {
+      if (!hasStudy) {
+        showToast('Abre primero un estudio DICOM para sacarlo a otra ventana');
+        return;
+      }
+      const channelId = `det_${view}_${Date.now().toString(36)}`;
+      const payload = buildDetachedPayload(channelId, 'viewport', view);
+      detachedSessionsRef.current.set(channelId, payload);
+      const viewLabel =
+        view === 'volume' ? '3D' : view === 'axial' ? 'Axial' : view === 'coronal' ? 'Coronal' : 'Sagital';
+      const titlePatient = anonymize ? 'Estudio (Anónimo)' : payload.title;
+      const res = await openDetachedOsOrPopupWindow({
+        channelId,
+        label: `detached-${view}-${Date.now().toString(36)}`,
+        title: `${viewLabel} · ${titlePatient} — Visor de Tomografía`,
+        width: 1040,
+        height: 780,
+        fullscreen
+      });
+      if (!res.ok) {
+        detachedSessionsRef.current.delete(channelId);
+        showToast('El navegador bloqueó la ventana emergente; permite pop-ups o usa Pantalla completa.');
+        return;
+      }
+      showToast(
+        res.mode === 'tauri'
+          ? `Vista ${viewLabel} desacoplada en ventana independiente`
+          : `Vista ${viewLabel} abierta en ventana externa`
+      );
+      recordAudit('DETACH_VIEWPORT', `${viewLabel} (${res.mode})`);
+    },
+    [hasStudy, buildDetachedPayload, anonymize, showToast, recordAudit]
+  );
+
+  const handleDetachStudyWindow = useCallback(
+    async (windowId: string, fullscreen = false) => {
+      const targetSnap =
+        windowId === activeWindowId && hasStudy
+          ? buildCurrentWindowSnapshot(windowId, studyWindows.find((w) => w.id === windowId))
+          : studyWindows.find((w) => w.id === windowId);
+      if (!targetSnap) return;
+      const channelId = `det_study_${Date.now().toString(36)}`;
+      const view: ViewName = targetSnap.tilePlane ?? 'axial';
+      const payload = buildDetachedPayload(channelId, 'study', view, targetSnap);
+      detachedSessionsRef.current.set(channelId, payload);
+      const titlePatient = anonymize ? 'Estudio (Anónimo)' : targetSnap.title;
+      const res = await openDetachedOsOrPopupWindow({
+        channelId,
+        label: `detached-study-${Date.now().toString(36)}`,
+        title: `${titlePatient} — Visor de Tomografía`,
+        width: 1120,
+        height: 820,
+        fullscreen
+      });
+      if (!res.ok) {
+        detachedSessionsRef.current.delete(channelId);
+        showToast('El navegador bloqueó la ventana emergente; permite pop-ups o usa Pantalla completa.');
+        return;
+      }
+      showToast(
+        res.mode === 'tauri'
+          ? `Estudio "${titlePatient}" sacado a ventana independiente`
+          : `Estudio "${titlePatient}" abierto en ventana externa`
+      );
+      recordAudit('DETACH_STUDY_WINDOW', `${titlePatient} (${res.mode})`);
+    },
+    [
+      activeWindowId,
+      hasStudy,
+      buildCurrentWindowSnapshot,
+      studyWindows,
+      buildDetachedPayload,
+      anonymize,
+      showToast,
+      recordAudit
+    ]
+  );
+
+  const handleToggleElementFullscreen = useCallback(
+    async (el: HTMLElement | null) => {
+      const res = await toggleTargetFullscreen(el ?? mainStageRef.current);
+      if (res === 'failed') {
+        showToast('Pantalla completa no disponible en este entorno');
+      } else if (res === 'tauri') {
+        setIsFullscreenActive((v) => !v);
+      }
+    },
+    [showToast]
+  );
   const handleResetCamera3D = useCallback(() => setCamera3D(DEFAULT_CAMERA), []);
 
   const handleEnable3D = useCallback((targetLayout: LayoutMode = 'quad') => {
@@ -2660,14 +3061,11 @@ export function App() {
   );
 
   const handleToggleFullscreen = useCallback(async () => {
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await document.documentElement.requestFullscreen();
-      }
-    } catch {
+    const res = await toggleTargetFullscreen(null);
+    if (res === 'failed') {
       showToast('Pantalla completa no disponible en este entorno');
+    } else if (res === 'tauri') {
+      setIsFullscreenActive((v) => !v);
     }
   }, [showToast]);
 
@@ -4213,6 +4611,42 @@ export function App() {
             disabled: windowMode !== 'floating' || studyWindows.length < 2,
             onSelect: handleCascadeFloating
           },
+          {
+            type: 'item',
+            id: 'win-detach-view',
+            label: `Sacar vista ${activeView === 'volume' ? '3D' : activeView} a ventana independiente`,
+            disabled: !hasStudy,
+            onSelect: () => {
+              void handleDetachView(activeView);
+            }
+          },
+          {
+            type: 'item',
+            id: 'win-detach-view-fs',
+            label: `Sacar vista ${activeView === 'volume' ? '3D' : activeView} en pantalla completa`,
+            disabled: !hasStudy,
+            onSelect: () => {
+              void handleDetachView(activeView, true);
+            }
+          },
+          {
+            type: 'item',
+            id: 'win-detach-study',
+            label: 'Sacar estudio actual a ventana independiente',
+            disabled: !activeWindowId,
+            onSelect: () => {
+              if (activeWindowId) void handleDetachStudyWindow(activeWindowId);
+            }
+          },
+          {
+            type: 'item',
+            id: 'win-stage-fullscreen',
+            label: 'Área de trabajo en pantalla completa',
+            disabled: !hasStudy,
+            onSelect: () => {
+              void handleToggleElementFullscreen(mainStageRef.current);
+            }
+          },
           { type: 'separator' },
           {
             type: 'item',
@@ -4352,7 +4786,10 @@ export function App() {
       activeWindowId,
       handleWindowModeChange,
       handleCascadeFloating,
-      handleCloseStudyWindow
+      handleCloseStudyWindow,
+      handleDetachView,
+      handleDetachStudyWindow,
+      handleToggleElementFullscreen
     ]
   );
 
@@ -5056,6 +5493,32 @@ export function App() {
         onWindowModeChange={handleWindowModeChange}
         onToggleSyncScroll={() => setSyncMultiScroll((v) => !v)}
         onCascadeFloating={handleCascadeFloating}
+        onDetachWindow={(id) => {
+          void handleDetachStudyWindow(id);
+        }}
+        onDetachActiveView={
+          hasStudy
+            ? () => {
+                void handleDetachView(activeView);
+              }
+            : undefined
+        }
+        onToggleActiveFullscreen={
+          hasStudy
+            ? () => {
+                void handleToggleElementFullscreen(mainStageRef.current);
+              }
+            : undefined
+        }
+        activeViewLabel={
+          activeView === 'volume'
+            ? '3D'
+            : activeView === 'axial'
+              ? 'Axial'
+              : activeView === 'coronal'
+                ? 'Coronal'
+                : 'Sagital'
+        }
         cine4DInfo={
           cine4DPhaseUids.length >= 2
             ? {
@@ -5561,7 +6024,10 @@ export function App() {
         )}
 
         {/* Central 2D/3D Viewport Stage */}
-        <main className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 p-1.5 bg-[#F1F0EA] relative order-1 lg:order-2 flex flex-col">
+        <main
+          ref={mainStageRef}
+          className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 p-1.5 bg-[#F1F0EA] relative order-1 lg:order-2 flex flex-col"
+        >
           {/* Show floating load progress when left panel is collapsed */}
           {!showLeftPanel && loadProgress && (
             <div className="mb-1.5 px-3 py-1.5 rounded-md bg-[#FBFAF6] border border-[#24406F]/40 flex items-center gap-3 shrink-0">
@@ -5730,6 +6196,12 @@ export function App() {
                 onSelectSeriesInWindow={handleMultiWindowSelectSeries}
                 onNewWindowFiles={() => newWindowFileInputRef.current?.click()}
                 onNewWindowFolder={() => newWindowFolderInputRef.current?.click()}
+                onDetachWindow={(id) => {
+                  void handleDetachStudyWindow(id);
+                }}
+                onFullscreenWindow={(_id, el) => {
+                  void handleToggleElementFullscreen(el);
+                }}
               />
             </Suspense>
           ) : layout === 'fusion' && activeSeriesObj ? (
@@ -5865,6 +6337,13 @@ export function App() {
                     onResetCalibration={handleResetCalibration}
                     onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
+                    onDetach={(plane) => {
+                      void handleDetachView(plane);
+                    }}
+                    onToggleFullscreen={(el) => {
+                      void handleToggleElementFullscreen(el);
+                    }}
+                    isFullscreen={isFullscreenActive}
                   />
                 </div>
               </div>
@@ -5942,6 +6421,13 @@ export function App() {
                     onResetCalibration={handleResetCalibration}
                     onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
+                    onDetach={(plane) => {
+                      void handleDetachView(plane);
+                    }}
+                    onToggleFullscreen={(el) => {
+                      void handleToggleElementFullscreen(el);
+                    }}
+                    isFullscreen={isFullscreenActive}
                   />
                 </div>
               </div>
@@ -6019,6 +6505,13 @@ export function App() {
                     onResetCalibration={handleResetCalibration}
                     onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
+                    onDetach={(plane) => {
+                      void handleDetachView(plane);
+                    }}
+                    onToggleFullscreen={(el) => {
+                      void handleToggleElementFullscreen(el);
+                    }}
+                    isFullscreen={isFullscreenActive}
                   />
                 </div>
               </div>
@@ -6073,6 +6566,13 @@ export function App() {
                       mprCutFlip={mprCutFlip}
                       onMprCutModeChange={setMprCutMode}
                       onMprCutFlipToggle={() => setMprCutFlip((v) => !v)}
+                      onDetach={() => {
+                        void handleDetachView('volume');
+                      }}
+                      onToggleFullscreen={(el) => {
+                        void handleToggleElementFullscreen(el);
+                      }}
+                      isFullscreen={isFullscreenActive}
                     />
                   </Suspense>
                 </div>

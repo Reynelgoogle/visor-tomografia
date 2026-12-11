@@ -2,8 +2,10 @@ import React from 'react';
 import {
   AppWindow,
   Columns2,
+  ExternalLink,
   Film,
   FolderPlus,
+  Fullscreen,
   Grid2x2,
   Link2,
   Link2Off,
@@ -28,6 +30,10 @@ interface StudyWorkspaceBarProps {
   onWindowModeChange: (mode: WindowArrangementMode) => void;
   onToggleSyncScroll: () => void;
   onCascadeFloating?: () => void;
+  onDetachWindow?: (id: string) => void;
+  onDetachActiveView?: () => void;
+  onToggleActiveFullscreen?: () => void;
+  activeViewLabel?: string;
   cine4DInfo?: {
     playing: boolean;
     phaseIdx: number;
@@ -51,6 +57,10 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
   onWindowModeChange,
   onToggleSyncScroll,
   onCascadeFloating,
+  onDetachWindow,
+  onDetachActiveView,
+  onToggleActiveFullscreen,
+  activeViewLabel,
   cine4DInfo
 }) => {
   if (windows.length === 0) return null;
@@ -115,6 +125,19 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
               <span className="font-mono text-[10px] text-[#7A7E88] shrink-0">
                 {win.volume.nz}
               </span>
+              {onDetachWindow && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDetachWindow(win.id);
+                  }}
+                  title="Sacar este estudio a ventana independiente fuera de la app"
+                  className="p-0.5 rounded text-[#7A7E88] hover:text-[#24406F] hover:bg-[#EAE6DC] transition-colors"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -225,6 +248,33 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
             </button>
           ))}
         </div>
+
+        {(onDetachActiveView || onToggleActiveFullscreen) && (
+          <div className="inline-flex items-center gap-1 pl-1 border-l border-[#D4CFC2]">
+            {onDetachActiveView && (
+              <button
+                type="button"
+                onClick={onDetachActiveView}
+                title={`Sacar vista ${activeViewLabel ?? 'activa'} a una ventana independiente fuera de la app`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4CFC2] bg-[#F6F3EC] text-[11.5px] font-medium text-[#24406F] hover:bg-[#FBFAF6] hover:border-[#24406F] whitespace-nowrap transition-colors"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span className="hidden md:inline">Sacar {activeViewLabel ?? 'vista'}</span>
+              </button>
+            )}
+            {onToggleActiveFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleActiveFullscreen}
+                title={`Abrir vista ${activeViewLabel ?? 'activa'} en pantalla completa (Esc para salir)`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4CFC2] bg-[#F6F3EC] text-[11.5px] font-medium text-[#3A3D45] hover:bg-[#FBFAF6] hover:text-[#24406F] hover:border-[#24406F] whitespace-nowrap transition-colors"
+              >
+                <Fullscreen className="w-3 h-3" />
+                <span className="hidden lg:inline">Pantalla completa</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
