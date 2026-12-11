@@ -18,3 +18,10 @@ export function setupTauriTiming(): void {
   if (document.readyState === 'complete') onLoad();
   else window.addEventListener('load', onLoad, { once: true });
 }
+
+export function notifyTauriWindowReady(): void {
+  if (!isTauri()) return;
+  invoke('show_main_window').catch(() => {
+    // En Tauri el respaldo en Rust muestra la ventana si falla el comando.
+  });
+}

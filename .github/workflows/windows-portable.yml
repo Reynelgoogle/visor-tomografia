@@ -52,4 +52,4 @@ jobs:
           $dest = "release\Visor de Tomografía-Windows-Portable-1.0.0.exe"
           New-Item -ItemType Directory -Force -Path release | Out-Null
           Copy-Item $exe.FullName $dest
-          gh release create "win-portable-${{ github.run_number }}" $dest --title "Visor de Tomografía — Windows portable (build ${{ github.run_number }})" --notes "Portable para Windows (Tauri), sin instalador. Requiere WebView2, incluido en Windows 10/11. Construido desde el commit ${{ github.sha }}."
+          gh release create "win-portable-${{ github.run_number }}" $dest --title "Visor de Tomografía — Windows portable (build ${{ github.run_number }})" --notes "Portable para Windows (Tauri), sin instalador. En Windows 11 WebView2 viene incluido; en Windows 10 requiere Microsoft Edge WebView2 Evergreen Runtime. Binario sin firma Authenticode (SmartScreen/antivirus puede ralentizar el primer arranque). Construido desde el commit ${{ github.sha }}."

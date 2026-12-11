@@ -12,6 +12,7 @@
         "minWidth": 1024,
         "resizable": true,
         "title": "Visor de Tomografía",
+        "visible": false,
         "width": 1400
       }
     ]

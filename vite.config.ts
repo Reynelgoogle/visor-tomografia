@@ -35,6 +35,39 @@ export default defineConfig(({ command }) => ({
   },
   build: {
     outDir: 'dist',
-    sourcemap: false
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /preload-helper|node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30
+            },
+            {
+              name: 'vendor-dicom',
+              test: /node_modules[\\/](dicom-parser|jpeg-lossless-decoder-js)[\\/]/,
+              priority: 20
+            },
+            {
+              name: 'vendor-icons',
+              test: /node_modules[\\/]lucide-react[\\/]/,
+              priority: 20
+            },
+            {
+              name: 'vendor-jszip',
+              test: /node_modules[\\/]jszip[\\/]/,
+              priority: 10
+            },
+            {
+              name: 'vendor-jspdf',
+              test: /node_modules[\\/]jspdf[\\/]/,
+              priority: 10
+            }
+          ]
+        }
+      }
+    }
   }
 }));

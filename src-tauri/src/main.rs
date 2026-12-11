@@ -30,11 +30,36 @@ fn save_timing_log(window_load_ms: u64) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+use tauri::Manager;
+
+/// Muestra y enfoca la ventana principal cuando React completó el primer montaje.
+#[tauri::command]
+fn show_main_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
 fn main() {
     let _ = STARTED.set(Instant::now());
     tauri::Builder::default()
+        .setup(|app| {
+            // Respaldo de seguridad: si WebView2 tarda o falla al montar React,
+            // hace visible el splash HTML tras 2,5 s para que el usuario no piense que no abrió.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+                if let Some(window) = handle.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             save_timing_log,
+            show_main_window,
             pacs::pacs_c_echo,
             pacs::pacs_c_find,
             pacs::pacs_c_move,

@@ -1,6 +1,5 @@
 import dicomParser from 'dicom-parser';
 import { Decoder as JpegLosslessDecoder } from 'jpeg-lossless-decoder-js';
-import JSZip from 'jszip';
 import type { DicomTagEntry, LoadedSeries, VolumeData, VolumeGeometry } from '../types/dicom';
 import {
   computeSliceNormal,
@@ -1320,6 +1319,7 @@ export async function ingestDicomFiles(
         message: `Abriendo paquete ${file.name}…`
       });
       try {
+        const { default: JSZip } = await import('jszip');
         const zip = await JSZip.loadAsync(await file.arrayBuffer());
         const entries = Object.values(zip.files).filter((e) => {
           const base = e.name.split('/').pop()?.toLowerCase() || '';

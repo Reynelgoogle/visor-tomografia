@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   BookOpen,
@@ -47,34 +47,67 @@ import {
 import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
 import { getDisplayMeta, voxelToPatientLPS } from './dicom/dicomGeometry';
 import { createEmptyVolume } from './dicom/emptyVolume';
-import {
-  importDicomCompanionBuffer,
-  rasterizeRtRoiToMask,
-  type CompanionImportResult
-} from './dicom/dicomCompanionReader';
+import type { CompanionImportResult } from './dicom/dicomCompanionReader';
 import type { importAnnotationsFromXml } from './dicom/dicomPackageExporter';
-import { Advanced3DModal } from './components/Advanced3DModal';
-import { AiQuantModal } from './components/AiQuantModal';
-import { CommandPaletteModal, type PaletteCommand } from './components/CommandPaletteModal';
-import { CompareView } from './components/CompareView';
+import type { PaletteCommand } from './components/CommandPaletteModal';
 import { DesktopMenuBar, type TopMenuGroup } from './components/DesktopMenuBar';
-import { DicomTagsModal } from './components/DicomTagsModal';
-import { DicomWebModal } from './components/DicomWebModal';
-import { ExportReportModal } from './components/ExportReportModal';
-import { FusionView } from './components/FusionView';
-import { LockScreenOverlay } from './components/LockScreenOverlay';
-import { MultiWindowGrid } from './components/MultiWindowGrid';
-import { OnboardingModal } from './components/OnboardingModal';
-import { OptionsModal, type OptionsModalTab } from './components/OptionsModal';
+import type { OptionsModalTab } from './components/OptionsModal';
 import { RoiHistogramSpark } from './components/RoiHistogramSpark';
-import { SecurityHubModal, type SecurityHubTab } from './components/SecurityHubModal';
+import type { SecurityHubTab } from './components/SecurityHubModal';
 import { SegmentationPanel } from './components/SegmentationPanel';
 import { StudyBrowserTree } from './components/StudyBrowserTree';
-import { StudyLibraryModal } from './components/StudyLibraryModal';
 import { StudyWorkspaceBar } from './components/StudyWorkspaceBar';
 import { Viewport2D } from './components/Viewport2D';
-import { Viewport3D } from './components/Viewport3D';
-import { WeasisToolsModal, type WeasisModalTab } from './components/WeasisToolsModal';
+import type { WeasisModalTab } from './components/WeasisToolsModal';
+
+const Advanced3DModal = lazy(() =>
+  import('./components/Advanced3DModal').then((m) => ({ default: m.Advanced3DModal }))
+);
+const AiQuantModal = lazy(() =>
+  import('./components/AiQuantModal').then((m) => ({ default: m.AiQuantModal }))
+);
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const CompareView = lazy(() =>
+  import('./components/CompareView').then((m) => ({ default: m.CompareView }))
+);
+const DicomTagsModal = lazy(() =>
+  import('./components/DicomTagsModal').then((m) => ({ default: m.DicomTagsModal }))
+);
+const DicomWebModal = lazy(() =>
+  import('./components/DicomWebModal').then((m) => ({ default: m.DicomWebModal }))
+);
+const ExportReportModal = lazy(() =>
+  import('./components/ExportReportModal').then((m) => ({ default: m.ExportReportModal }))
+);
+const FusionView = lazy(() =>
+  import('./components/FusionView').then((m) => ({ default: m.FusionView }))
+);
+const LockScreenOverlay = lazy(() =>
+  import('./components/LockScreenOverlay').then((m) => ({ default: m.LockScreenOverlay }))
+);
+const MultiWindowGrid = lazy(() =>
+  import('./components/MultiWindowGrid').then((m) => ({ default: m.MultiWindowGrid }))
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
+const OptionsModal = lazy(() =>
+  import('./components/OptionsModal').then((m) => ({ default: m.OptionsModal }))
+);
+const SecurityHubModal = lazy(() =>
+  import('./components/SecurityHubModal').then((m) => ({ default: m.SecurityHubModal }))
+);
+const StudyLibraryModal = lazy(() =>
+  import('./components/StudyLibraryModal').then((m) => ({ default: m.StudyLibraryModal }))
+);
+const Viewport3D = lazy(() =>
+  import('./components/Viewport3D').then((m) => ({ default: m.Viewport3D }))
+);
+const WeasisToolsModal = lazy(() =>
+  import('./components/WeasisToolsModal').then((m) => ({ default: m.WeasisToolsModal }))
+);
 import type {
   AiInferenceFinding,
   AngleMeasurement,
@@ -1151,7 +1184,7 @@ export function App() {
     [volume, handleAddLength, handleAddAnnotation, recordAudit]
   );
   const handleRasterizeRtRoi = useCallback(
-    (roi: ImportedRtRoi) => {
+    async (roi: ImportedRtRoi) => {
       const mask = segMaskRef.current ?? createSegmentationMask(volume);
       const used = new Set(segments.map((s) => s.id));
       let nextId = 1;
@@ -1160,6 +1193,7 @@ export function App() {
         showToast('Límite máximo de segmentos alcanzado');
         return;
       }
+      const { rasterizeRtRoiToMask } = await import('./dicom/dicomCompanionReader');
       const seg = rasterizeRtRoiToMask(roi, volume, mask.data, nextId);
       mask.version += 1;
       segMaskRef.current = mask;
@@ -2088,6 +2122,7 @@ export function App() {
           const importedKinds: string[] = [];
           const skippedKinds: string[] = [];
           let segOffset = segments.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+          const { importDicomCompanionBuffer } = await import('./dicom/dicomCompanionReader');
           for (const comp of compList) {
             if (!hasStudy && comp.kind !== 'SR') {
               skippedKinds.push(`${comp.fileName} (${comp.kind})`);
@@ -2295,6 +2330,7 @@ export function App() {
       if (result.companions && result.companions.length > 0) {
         let segOffset = 1;
         let runningMask: Uint8Array | null = null;
+        const { importDicomCompanionBuffer } = await import('./dicom/dicomCompanionReader');
         for (const comp of result.companions) {
           try {
             const res = await importDicomCompanionBuffer(comp.buffer, primary.volume, {
@@ -5672,65 +5708,89 @@ export function App() {
               </div>
             </div>
           ) : windowMode !== 'tabs' && studyWindows.length > 0 ? (
-            <MultiWindowGrid
-              windows={studyWindows}
-              activeWindowId={activeWindowId}
-              mode={windowMode}
-              syncScroll={syncMultiScroll}
-              anonymize={anonymize}
-              onFocusWindow={handleSelectStudyWindow}
-              onMaximizeWindow={(id) => {
-                handleSelectStudyWindow(id);
-                setWindowMode('tabs');
-              }}
-              onCloseWindow={handleCloseStudyWindow}
-              onUpdateWindow={handleMultiWindowUpdate}
-              onScrollSlice={handleMultiWindowScroll}
-              onSelectSeriesInWindow={handleMultiWindowSelectSeries}
-              onNewWindowFiles={() => newWindowFileInputRef.current?.click()}
-              onNewWindowFolder={() => newWindowFolderInputRef.current?.click()}
-            />
+            <Suspense
+              fallback={
+                <div className="flex-1 min-h-0 grid place-items-center bg-[#F1F0EA] text-sm text-[#6A6E78]">
+                  Cargando mosaico de ventanas…
+                </div>
+              }
+            >
+              <MultiWindowGrid
+                windows={studyWindows}
+                activeWindowId={activeWindowId}
+                mode={windowMode}
+                syncScroll={syncMultiScroll}
+                anonymize={anonymize}
+                onFocusWindow={handleSelectStudyWindow}
+                onMaximizeWindow={(id) => {
+                  handleSelectStudyWindow(id);
+                  setWindowMode('tabs');
+                }}
+                onCloseWindow={handleCloseStudyWindow}
+                onUpdateWindow={handleMultiWindowUpdate}
+                onScrollSlice={handleMultiWindowScroll}
+                onSelectSeriesInWindow={handleMultiWindowSelectSeries}
+                onNewWindowFiles={() => newWindowFileInputRef.current?.click()}
+                onNewWindowFolder={() => newWindowFolderInputRef.current?.click()}
+              />
+            </Suspense>
           ) : layout === 'fusion' && activeSeriesObj ? (
             <div className="flex-1 min-h-0 flex">
-              <FusionView
-                primary={activeSeriesObj}
-                allSeries={loadedSeries}
-                secondaryUid={fusionSeriesUid || activeSeriesObj.seriesUid}
-                onChangeSecondaryUid={setFusionSeriesUid}
-                ww={ww}
-                wl={wl}
-                invert={invert}
-                transform={fusionTransform}
-                onChangeTransform={setFusionTransform}
-                opacity={fusionOpacity}
-                onChangeOpacity={setFusionOpacity}
-                mode={fusionMode}
-                onChangeMode={setFusionMode}
-                secondaryColormap={fusionColormap}
-                onChangeSecondaryColormap={setFusionColormap}
-                onAudit={recordAudit}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-0 grid place-items-center bg-[#F1F0EA] text-sm text-[#6A6E78]">
+                    Cargando módulo de fusión…
+                  </div>
+                }
+              >
+                <FusionView
+                  primary={activeSeriesObj}
+                  allSeries={loadedSeries}
+                  secondaryUid={fusionSeriesUid || activeSeriesObj.seriesUid}
+                  onChangeSecondaryUid={setFusionSeriesUid}
+                  ww={ww}
+                  wl={wl}
+                  invert={invert}
+                  transform={fusionTransform}
+                  onChangeTransform={setFusionTransform}
+                  opacity={fusionOpacity}
+                  onChangeOpacity={setFusionOpacity}
+                  mode={fusionMode}
+                  onChangeMode={setFusionMode}
+                  secondaryColormap={fusionColormap}
+                  onChangeSecondaryColormap={setFusionColormap}
+                  onAudit={recordAudit}
+                />
+              </Suspense>
             </div>
           ) : layout === 'compare' ? (
             <div className="flex-1 min-h-0 flex">
-              <CompareView
-                primaryVolume={volume}
-                secondaryVolume={secondarySeries?.volume ?? null}
-                seriesList={loadedSeries}
-                primaryUid={activeSeriesUid ?? ''}
-                secondaryUid={compareSeriesUid}
-                ww={ww}
-                wl={wl}
-                invert={invert}
-                colormap={colormap}
-                anonymize={anonymize}
-                deltas={comparisonDeltas}
-                onSelectPrimary={handleSelectSeriesByUid}
-                onSelectSecondary={(uid) => setCompareSeriesUid(uid)}
-                onOpenFilesForCompare={() => compareFileInputRef.current?.click()}
-                onChangeDeltas={handleChangeComparisonDeltas}
-                onExitCompare={() => setLayout(enabled3D ? 'quad' : 'mprStrip')}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-0 grid place-items-center bg-[#F1F0EA] text-sm text-[#6A6E78]">
+                    Cargando comparación de estudios…
+                  </div>
+                }
+              >
+                <CompareView
+                  primaryVolume={volume}
+                  secondaryVolume={secondarySeries?.volume ?? null}
+                  seriesList={loadedSeries}
+                  primaryUid={activeSeriesUid ?? ''}
+                  secondaryUid={compareSeriesUid}
+                  ww={ww}
+                  wl={wl}
+                  invert={invert}
+                  colormap={colormap}
+                  anonymize={anonymize}
+                  deltas={comparisonDeltas}
+                  onSelectPrimary={handleSelectSeriesByUid}
+                  onSelectSecondary={(uid) => setCompareSeriesUid(uid)}
+                  onOpenFilesForCompare={() => compareFileInputRef.current?.click()}
+                  onChangeDeltas={handleChangeComparisonDeltas}
+                  onExitCompare={() => setLayout(enabled3D ? 'quad' : 'mprStrip')}
+                />
+              </Suspense>
             </div>
           ) : (
           <div className={`flex-1 min-h-0 min-w-0 ${gridClassName}`}>
@@ -5975,40 +6035,48 @@ export function App() {
                 }
               >
                 <div className="flex-1 min-h-0 min-w-0 flex [&>*]:flex-1">
-                  <Viewport3D
-                    volume={volume}
-                    pos={pos}
-                    ww={ww}
-                    wl={wl}
-                    clipBox={effectiveClipBox}
-                    camera={camera3D}
-                    settings={settings3D}
-                    segMask={segMaskRef.current}
-                    segMaskVersion={segMaskVersion}
-                    segments={segments}
-                    showBaseVolume={showBaseVolume}
-                    isolatedSegId={isolatedSegId}
-                    tool3D={tool3D}
-                    undoSculptCount={segMaskRef.current?.undoStack.length ?? 0}
-                    hasSculptCuts={(segMaskRef.current?.erasedCount ?? 0) > 0}
-                    isActive={activeView === 'volume'}
-                    isExpanded={isSingleView && layout === 'volume'}
-                    onActivate={handleActivate3D}
-                    onToggleExpand={handleToggleExpand3D}
-                    onCameraChange={setCamera3D}
-                    onResetCamera={handleResetCamera3D}
-                    onTool3DChange={setTool3D}
-                    onLassoSculpt={handleLassoSculpt}
-                    onRemoveTable={handleRemoveTable}
-                    onUndoSculpt={handleUndoSculpt}
-                    onRestoreSculpt={handleRestoreSculpt}
-                    onDisable3D={handleDisable3D}
-                    registerCapture={registerCapture3D}
-                    mprCutMode={mprCutMode}
-                    mprCutFlip={mprCutFlip}
-                    onMprCutModeChange={setMprCutMode}
-                    onMprCutFlipToggle={() => setMprCutFlip((v) => !v)}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="flex-1 min-h-0 grid place-items-center rounded-md border border-[#DEDAD0] bg-[#FBFAF6] text-xs text-[#6A6E78]">
+                        Inicializando motor 3D WebGL2…
+                      </div>
+                    }
+                  >
+                    <Viewport3D
+                      volume={volume}
+                      pos={pos}
+                      ww={ww}
+                      wl={wl}
+                      clipBox={effectiveClipBox}
+                      camera={camera3D}
+                      settings={settings3D}
+                      segMask={segMaskRef.current}
+                      segMaskVersion={segMaskVersion}
+                      segments={segments}
+                      showBaseVolume={showBaseVolume}
+                      isolatedSegId={isolatedSegId}
+                      tool3D={tool3D}
+                      undoSculptCount={segMaskRef.current?.undoStack.length ?? 0}
+                      hasSculptCuts={(segMaskRef.current?.erasedCount ?? 0) > 0}
+                      isActive={activeView === 'volume'}
+                      isExpanded={isSingleView && layout === 'volume'}
+                      onActivate={handleActivate3D}
+                      onToggleExpand={handleToggleExpand3D}
+                      onCameraChange={setCamera3D}
+                      onResetCamera={handleResetCamera3D}
+                      onTool3DChange={setTool3D}
+                      onLassoSculpt={handleLassoSculpt}
+                      onRemoveTable={handleRemoveTable}
+                      onUndoSculpt={handleUndoSculpt}
+                      onRestoreSculpt={handleRestoreSculpt}
+                      onDisable3D={handleDisable3D}
+                      registerCapture={registerCapture3D}
+                      mprCutMode={mprCutMode}
+                      mprCutFlip={mprCutFlip}
+                      onMprCutModeChange={setMprCutMode}
+                      onMprCutFlipToggle={() => setMprCutFlip((v) => !v)}
+                    />
+                  </Suspense>
                 </div>
               </div>
             )}
@@ -6812,271 +6880,313 @@ export function App() {
         </div>
       )}
 
-      {/* Modals */}
-      {hasStudy && (
-        <DicomTagsModal
-          open={tagsModalOpen}
-          meta={volume.meta}
-          tags={volume.tags}
-          anonymize={anonymize}
-          onToggleAnonymize={() => setAnonymize((v) => !v)}
-          onClose={() => setTagsModalOpen(false)}
-        />
+      {/* Modals (cargados bajo demanda con React.lazy + Suspense) */}
+      {hasStudy && tagsModalOpen && (
+        <Suspense fallback={null}>
+          <DicomTagsModal
+            open={tagsModalOpen}
+            meta={volume.meta}
+            tags={volume.tags}
+            anonymize={anonymize}
+            onToggleAnonymize={() => setAnonymize((v) => !v)}
+            onClose={() => setTagsModalOpen(false)}
+          />
+        </Suspense>
       )}
 
-      {hasStudy && (
-        <ExportReportModal
-          open={exportModalOpen}
-          volume={volume}
-          activeView={activeView}
-          ww={ww}
-          wl={wl}
-          invert={invert}
-          colormap={colormap}
-          projMode={projMode}
-          slabMm={slabMm}
-          cineFps={cineFps}
-          anonymize={anonymize}
-          anonymizationProfile={security.anonymizationProfile}
-          role={security.role}
-          maskData={segMaskRef.current?.data ?? null}
-          measurements3D={measurements3D}
-          lengths={lengths}
-          angles={angles}
-          cobbAngles={cobbAngles}
-          recistMeasures={recistMeasures}
-          rois={rois}
-          probes={probes}
-          textAnnotations={textAnnotations}
-          segments={segments}
-          comparisonDeltas={comparisonDeltas}
-          snapshots={snapshots}
-          keyImages={keyImages}
-          onToggleAnonymize={() => setAnonymize((v) => !v)}
-          onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
-          onAttachKeyImagesToSnapshots={handleAttachKeyImagesToSnapshots}
-          onRemoveSnapshot={handleRemoveSnapshot}
-          onCaptureActiveDataUrl={captureActiveDataUrl}
-          onAudit={recordAudit}
-          onClose={() => setExportModalOpen(false)}
-        />
+      {hasStudy && exportModalOpen && (
+        <Suspense fallback={null}>
+          <ExportReportModal
+            open={exportModalOpen}
+            volume={volume}
+            activeView={activeView}
+            ww={ww}
+            wl={wl}
+            invert={invert}
+            colormap={colormap}
+            projMode={projMode}
+            slabMm={slabMm}
+            cineFps={cineFps}
+            anonymize={anonymize}
+            anonymizationProfile={security.anonymizationProfile}
+            role={security.role}
+            maskData={segMaskRef.current?.data ?? null}
+            measurements3D={measurements3D}
+            lengths={lengths}
+            angles={angles}
+            cobbAngles={cobbAngles}
+            recistMeasures={recistMeasures}
+            rois={rois}
+            probes={probes}
+            textAnnotations={textAnnotations}
+            segments={segments}
+            comparisonDeltas={comparisonDeltas}
+            snapshots={snapshots}
+            keyImages={keyImages}
+            onToggleAnonymize={() => setAnonymize((v) => !v)}
+            onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
+            onAttachKeyImagesToSnapshots={handleAttachKeyImagesToSnapshots}
+            onRemoveSnapshot={handleRemoveSnapshot}
+            onCaptureActiveDataUrl={captureActiveDataUrl}
+            onAudit={recordAudit}
+            onClose={() => setExportModalOpen(false)}
+          />
+        </Suspense>
       )}
 
-      {hasStudy && (
-        <Advanced3DModal
-          open={advanced3DModalOpen}
-          volume={volume}
-          currentPos={pos}
-          ww={ww}
-          wl={wl}
-          maskData={segMaskRef.current?.data ?? null}
-          segments={segments}
-          measurements3D={measurements3D}
-          onChangeMeasurements3D={setMeasurements3D}
-          onJumpToVoxel={(pt) => setPos(pt)}
-          onEnsureMask={() => ensureSegMask(volume).data}
-          onEnable3D={() => {
-            handleEnable3D(layout === 'mprStrip' ? 'quad' : layout);
-          }}
-          onMaskMutated={() => {
-            if (!segMaskRef.current) {
-              ensureSegMask(volume);
+      {hasStudy && advanced3DModalOpen && (
+        <Suspense fallback={null}>
+          <Advanced3DModal
+            open={advanced3DModalOpen}
+            volume={volume}
+            currentPos={pos}
+            ww={ww}
+            wl={wl}
+            maskData={segMaskRef.current?.data ?? null}
+            segments={segments}
+            measurements3D={measurements3D}
+            onChangeMeasurements3D={setMeasurements3D}
+            onJumpToVoxel={(pt) => setPos(pt)}
+            onEnsureMask={() => ensureSegMask(volume).data}
+            onEnable3D={() => {
+              handleEnable3D(layout === 'mprStrip' ? 'quad' : layout);
+            }}
+            onMaskMutated={() => {
+              if (!segMaskRef.current) {
+                ensureSegMask(volume);
+              }
+              if (segMaskRef.current) {
+                segMaskRef.current.version += 1;
+              }
+              setSegMaskVersion((v) => v + 1);
+            }}
+            onAudit={recordAudit}
+            onClose={() => setAdvanced3DModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {hasStudy && aiQuantModalOpen && (
+        <Suspense fallback={null}>
+          <AiQuantModal
+            open={aiQuantModalOpen}
+            volume={volume}
+            maskData={segMaskRef.current?.data ?? null}
+            segments={segments}
+            findings={aiFindings}
+            onChangeFindings={setAiFindings}
+            onJumpToVoxel={(pt) => {
+              setPos(pt);
+              setAiQuantModalOpen(false);
+            }}
+            onAudit={recordAudit}
+            onClose={() => setAiQuantModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {libraryModalOpen && (
+        <Suspense fallback={null}>
+          <StudyLibraryModal
+            open={libraryModalOpen}
+            hasActiveStudy={hasStudy}
+            anonymize={anonymize}
+            anonymizationProfile={security.anonymizationProfile}
+            role={security.role}
+            vaultLocked={security.encryptionEnabled && !isVaultUnlocked(security)}
+            onClose={() => setLibraryModalOpen(false)}
+            onOpenStudy={async (studyUid) => {
+              await handleOpenStudyFromLibrary(studyUid);
+              setLibraryModalOpen(false);
+            }}
+            onSaveCurrentStudy={handleSaveCurrentToLibrary}
+            onAudit={recordAudit}
+            onRequestUnlock={() => handleLockSession('vault')}
+          />
+        </Suspense>
+      )}
+
+      {dicomWebModalOpen && (
+        <Suspense fallback={null}>
+          <DicomWebModal
+            open={dicomWebModalOpen}
+            role={security.role}
+            onImportFiles={(files, sourceLabel) => {
+              setDicomWebModalOpen(false);
+              void handleFilesSelected(files, { sourceLabel });
+            }}
+            onAudit={recordAudit}
+            onClose={() => setDicomWebModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {securityHubOpen && (
+        <Suspense fallback={null}>
+          <SecurityHubModal
+            open={securityHubOpen}
+            initialTab={securityHubTab}
+            lang={lang}
+            onChangeLang={handleChangeLang}
+            highContrast={highContrast}
+            onToggleHighContrast={() => setHighContrast((v) => !v)}
+            security={security}
+            onChangeSecurity={handleChangeSecurity}
+            onLockNow={() => {
+              setSecurityHubOpen(false);
+              handleLockSession('manual');
+            }}
+            hangingRules={hangingRules}
+            onChangeHangingRules={setHangingRules}
+            hpAutoApply={hpAutoApply}
+            onChangeHpAutoApply={setHpAutoApply}
+            shortcuts={shortcuts}
+            onChangeShortcuts={setShortcuts}
+            auditLog={auditLog}
+            onAudit={recordAudit}
+            onClose={() => setSecurityHubOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            open={commandPaletteOpen}
+            commands={paletteCommands}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={onboardingOpen}
+            lang={lang}
+            onClose={() => setOnboardingOpen(false)}
+            onOpenFiles={() => fileInputRef.current?.click()}
+            onOpenLibrary={() => setLibraryModalOpen(true)}
+          />
+        </Suspense>
+      )}
+
+      {locked && (
+        <Suspense fallback={null}>
+          <LockScreenOverlay
+            open={locked}
+            lang={lang}
+            security={security}
+            reason={lockReason}
+            onUnlock={() => {
+              setLocked(false);
+              recordAudit('SESSION_UNLOCK', 'Sesión desbloqueada');
+            }}
+            onCloseSessionAndClear={handleCloseSessionAndClear}
+          />
+        </Suspense>
+      )}
+
+      {optionsModalOpen && (
+        <Suspense fallback={null}>
+          <OptionsModal
+            open={optionsModalOpen}
+            activeTab={optionsTab}
+            prefs={prefs}
+            customPresets={customPresets}
+            onSaveCustomPresets={handleSaveCustomPresets}
+            auditLog={auditLog}
+            onClearAuditLog={handleClearAuditLog}
+            onTabChange={setOptionsTab}
+            onUpdatePrefs={updatePrefs}
+            onResetPrefs={handleResetPrefs}
+            onToggleFocusMode={handleToggleFocusMode}
+            isFocusMode={isFocusMode}
+            onClose={() => setOptionsModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {weasisModalOpen && (
+        <Suspense fallback={null}>
+          <WeasisToolsModal
+            open={weasisModalOpen}
+            initialTab={weasisModalTab}
+            onClose={() => setWeasisModalOpen(false)}
+            hasStudy={hasStudy}
+            volume={volume}
+            pos={pos}
+            ww={ww}
+            wl={wl}
+            activePlane={activeView === 'volume' ? 'axial' : activeView}
+            loadedSeries={loadedSeries}
+            activeSeriesUid={activeSeriesUid}
+            anonymize={anonymize}
+            anonymizationProfile={security.anonymizationProfile}
+            keyImages={keyImages}
+            onToggleKeyImage={handleToggleKeyImage}
+            onDeleteKeyImage={(id) => setKeyImages((prev) => prev.filter((k) => k.id !== id))}
+            onJumpKeyImage={(ki) => {
+              setWindowMode('tabs');
+              setActiveView(ki.view);
+              setWW(ki.ww);
+              setWL(ki.wl);
+              const d = getPlaneDims(volume, ki.view);
+              setPos((cur) => ({ ...cur, [d.axis]: Math.max(0, Math.min(d.maxSlice, ki.slice)) }));
+              setWeasisModalOpen(false);
+            }}
+            onUpdateKeyImageNote={(id, note) =>
+              setKeyImages((prev) => prev.map((k) => (k.id === id ? { ...k, note } : k)))
             }
-            if (segMaskRef.current) {
-              segMaskRef.current.version += 1;
+            importedSrDocs={importedSrDocs}
+            importedRtRois={importedRtRois}
+            existingMask={segMaskRef.current?.data ?? null}
+            nextSegmentId={segments.reduce((m, s) => Math.max(m, s.id), 0) + 1}
+            onCompanionImported={handleCompanionImported}
+            onToggleRtRoiVisible={(roiId) =>
+              setImportedRtRois((prev) =>
+                prev.map((r) => (r.id === roiId ? { ...r, visible: !r.visible } : r))
+              )
             }
-            setSegMaskVersion((v) => v + 1);
-          }}
-          onAudit={recordAudit}
-          onClose={() => setAdvanced3DModalOpen(false)}
-        />
+            onRasterizeRtRoi={(roi) => {
+              void handleRasterizeRtRoi(roi);
+            }}
+            onClearSrDocs={() => setImportedSrDocs([])}
+            cine4DPlaying={cine4DPlaying}
+            cine4DFps={cine4DFps}
+            cine4DPhaseUids={cine4DPhaseUids}
+            cine4DPhaseIdx={cine4DPhaseIdx}
+            onCine4DPlayingChange={setCine4DPlaying}
+            onCine4DFpsChange={setCine4DFps}
+            onCine4DPhaseUidsChange={setCine4DPhaseUids}
+            onCine4DPhaseIdxChange={setCine4DPhaseIdx}
+            onSelectSeriesSync={handleSelectSeriesSync}
+            petSuvParams={petSuvParams}
+            onPetSuvParamsChange={setPetSuvParams}
+            rois={rois}
+            lengths={lengths}
+            angles={angles}
+            cobbAngles={cobbAngles}
+            recistMeasures={recistMeasures}
+            probes={probes}
+            textAnnotations={textAnnotations}
+            shutterBoxes={shutterBoxes}
+            onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((s) => s.id !== id))}
+            onImportXmlBundle={handleImportXmlBundle}
+            onOpenDicomFiles={(files) => {
+              void handleFilesSelected(files, { openInNewWindow: hasStudy, sourceLabel: 'Dicomizer' });
+            }}
+            onAttachKeyImagesToReport={() => {
+              const added = handleAttachKeyImagesToSnapshots();
+              setWeasisModalOpen(false);
+              setExportModalOpen(true);
+              if (added > 0) showToast(`${added} imagen(es) clave añadidas al informe PDF`);
+            }}
+            onOpenExportModal={() => setExportModalOpen(true)}
+            onAudit={recordAudit}
+          />
+        </Suspense>
       )}
-
-      {hasStudy && (
-        <AiQuantModal
-          open={aiQuantModalOpen}
-          volume={volume}
-          maskData={segMaskRef.current?.data ?? null}
-          segments={segments}
-          findings={aiFindings}
-          onChangeFindings={setAiFindings}
-          onJumpToVoxel={(pt) => {
-            setPos(pt);
-            setAiQuantModalOpen(false);
-          }}
-          onAudit={recordAudit}
-          onClose={() => setAiQuantModalOpen(false)}
-        />
-      )}
-
-      <StudyLibraryModal
-        open={libraryModalOpen}
-        hasActiveStudy={hasStudy}
-        anonymize={anonymize}
-        anonymizationProfile={security.anonymizationProfile}
-        role={security.role}
-        vaultLocked={security.encryptionEnabled && !isVaultUnlocked(security)}
-        onClose={() => setLibraryModalOpen(false)}
-        onOpenStudy={async (studyUid) => {
-          await handleOpenStudyFromLibrary(studyUid);
-          setLibraryModalOpen(false);
-        }}
-        onSaveCurrentStudy={handleSaveCurrentToLibrary}
-        onAudit={recordAudit}
-        onRequestUnlock={() => handleLockSession('vault')}
-      />
-
-      <DicomWebModal
-        open={dicomWebModalOpen}
-        role={security.role}
-        onImportFiles={(files, sourceLabel) => {
-          setDicomWebModalOpen(false);
-          void handleFilesSelected(files, { sourceLabel });
-        }}
-        onAudit={recordAudit}
-        onClose={() => setDicomWebModalOpen(false)}
-      />
-
-      <SecurityHubModal
-        open={securityHubOpen}
-        initialTab={securityHubTab}
-        lang={lang}
-        onChangeLang={handleChangeLang}
-        highContrast={highContrast}
-        onToggleHighContrast={() => setHighContrast((v) => !v)}
-        security={security}
-        onChangeSecurity={handleChangeSecurity}
-        onLockNow={() => {
-          setSecurityHubOpen(false);
-          handleLockSession('manual');
-        }}
-        hangingRules={hangingRules}
-        onChangeHangingRules={setHangingRules}
-        hpAutoApply={hpAutoApply}
-        onChangeHpAutoApply={setHpAutoApply}
-        shortcuts={shortcuts}
-        onChangeShortcuts={setShortcuts}
-        auditLog={auditLog}
-        onAudit={recordAudit}
-        onClose={() => setSecurityHubOpen(false)}
-      />
-
-      <CommandPaletteModal
-        open={commandPaletteOpen}
-        commands={paletteCommands}
-        onClose={() => setCommandPaletteOpen(false)}
-      />
-
-      <OnboardingModal
-        open={onboardingOpen}
-        lang={lang}
-        onClose={() => setOnboardingOpen(false)}
-        onOpenFiles={() => fileInputRef.current?.click()}
-        onOpenLibrary={() => setLibraryModalOpen(true)}
-      />
-
-      <LockScreenOverlay
-        open={locked}
-        lang={lang}
-        security={security}
-        reason={lockReason}
-        onUnlock={() => {
-          setLocked(false);
-          recordAudit('SESSION_UNLOCK', 'Sesión desbloqueada');
-        }}
-        onCloseSessionAndClear={handleCloseSessionAndClear}
-      />
-
-      <OptionsModal
-        open={optionsModalOpen}
-        activeTab={optionsTab}
-        prefs={prefs}
-        customPresets={customPresets}
-        onSaveCustomPresets={handleSaveCustomPresets}
-        auditLog={auditLog}
-        onClearAuditLog={handleClearAuditLog}
-        onTabChange={setOptionsTab}
-        onUpdatePrefs={updatePrefs}
-        onResetPrefs={handleResetPrefs}
-        onToggleFocusMode={handleToggleFocusMode}
-        isFocusMode={isFocusMode}
-        onClose={() => setOptionsModalOpen(false)}
-      />
-
-      <WeasisToolsModal
-        open={weasisModalOpen}
-        initialTab={weasisModalTab}
-        onClose={() => setWeasisModalOpen(false)}
-        hasStudy={hasStudy}
-        volume={volume}
-        pos={pos}
-        ww={ww}
-        wl={wl}
-        activePlane={activeView === 'volume' ? 'axial' : activeView}
-        loadedSeries={loadedSeries}
-        activeSeriesUid={activeSeriesUid}
-        anonymize={anonymize}
-        anonymizationProfile={security.anonymizationProfile}
-        keyImages={keyImages}
-        onToggleKeyImage={handleToggleKeyImage}
-        onDeleteKeyImage={(id) => setKeyImages((prev) => prev.filter((k) => k.id !== id))}
-        onJumpKeyImage={(ki) => {
-          setWindowMode('tabs');
-          setActiveView(ki.view);
-          setWW(ki.ww);
-          setWL(ki.wl);
-          const d = getPlaneDims(volume, ki.view);
-          setPos((cur) => ({ ...cur, [d.axis]: Math.max(0, Math.min(d.maxSlice, ki.slice)) }));
-          setWeasisModalOpen(false);
-        }}
-        onUpdateKeyImageNote={(id, note) =>
-          setKeyImages((prev) => prev.map((k) => (k.id === id ? { ...k, note } : k)))
-        }
-        importedSrDocs={importedSrDocs}
-        importedRtRois={importedRtRois}
-        existingMask={segMaskRef.current?.data ?? null}
-        nextSegmentId={segments.reduce((m, s) => Math.max(m, s.id), 0) + 1}
-        onCompanionImported={handleCompanionImported}
-        onToggleRtRoiVisible={(roiId) =>
-          setImportedRtRois((prev) =>
-            prev.map((r) => (r.id === roiId ? { ...r, visible: !r.visible } : r))
-          )
-        }
-        onRasterizeRtRoi={handleRasterizeRtRoi}
-        onClearSrDocs={() => setImportedSrDocs([])}
-        cine4DPlaying={cine4DPlaying}
-        cine4DFps={cine4DFps}
-        cine4DPhaseUids={cine4DPhaseUids}
-        cine4DPhaseIdx={cine4DPhaseIdx}
-        onCine4DPlayingChange={setCine4DPlaying}
-        onCine4DFpsChange={setCine4DFps}
-        onCine4DPhaseUidsChange={setCine4DPhaseUids}
-        onCine4DPhaseIdxChange={setCine4DPhaseIdx}
-        onSelectSeriesSync={handleSelectSeriesSync}
-        petSuvParams={petSuvParams}
-        onPetSuvParamsChange={setPetSuvParams}
-        rois={rois}
-        lengths={lengths}
-        angles={angles}
-        cobbAngles={cobbAngles}
-        recistMeasures={recistMeasures}
-        probes={probes}
-        textAnnotations={textAnnotations}
-        shutterBoxes={shutterBoxes}
-        onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((s) => s.id !== id))}
-        onImportXmlBundle={handleImportXmlBundle}
-        onOpenDicomFiles={(files) => {
-          void handleFilesSelected(files, { openInNewWindow: hasStudy, sourceLabel: 'Dicomizer' });
-        }}
-        onAttachKeyImagesToReport={() => {
-          const added = handleAttachKeyImagesToSnapshots();
-          setWeasisModalOpen(false);
-          setExportModalOpen(true);
-          if (added > 0) showToast(`${added} imagen(es) clave añadidas al informe PDF`);
-        }}
-        onOpenExportModal={() => setExportModalOpen(true)}
-        onAudit={recordAudit}
-      />
     </div>
   );
 }

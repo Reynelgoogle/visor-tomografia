@@ -14,16 +14,25 @@
       content="Visor web profesional de tomografía DICOM con MPR multiplanar, proyecciones MIP/MinIP/Avg, mediciones clínicas y reconstrucción volumétrica 3D por GPU."
     />
     <link rel="icon" href="data:," />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
     <title>Prototipo Visor de Tomografía</title>
   </head>
   <body class="bg-[#F1F0EA] text-[#191C24] antialiased selection:bg-[#24406F]/25">
-    <div id="root"></div>
+    <div id="root">
+      <div
+        style="height:100%;display:flex;align-items:center;justify-content:center;background:#F1F0EA;color:#191C24;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:24px;"
+      >
+        <div
+          style="width:100%;max-width:420px;background:#FBFAF6;border:1px solid #DEDAD0;border-radius:10px;padding:22px 24px;box-shadow:0 8px 24px rgba(25,28,36,0.06);"
+        >
+          <div style="font-size:15px;font-weight:700;color:#24406F;letter-spacing:-0.01em;">
+            Visor de Tomografía DICOM
+          </div>
+          <div style="margin-top:6px;font-size:13px;color:#3A3D45;">
+            Inicializando estación local (MPR · 3D WebGL2)…
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
