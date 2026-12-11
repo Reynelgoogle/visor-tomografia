@@ -20,14 +20,17 @@ import type {
   AngleMeasurement,
   AnonymizationProfile,
   CapturedSnapshot,
+  CobbAngleMeasurement,
   ColorMapId,
   ComparisonDeltaEntry,
   HuProbe,
+  KeyImageItem,
   LengthMeasurement,
   LocalRole,
   Measurement3D,
   MprProjectionMode,
   Plane2D,
+  RecistMeasurement,
   RoiMeasurement,
   SegmentItem,
   StructuredReportDraft,
@@ -86,12 +89,16 @@ interface ExportReportModalProps {
   measurements3D?: Measurement3D[];
   lengths: LengthMeasurement[];
   angles: AngleMeasurement[];
+  cobbAngles?: CobbAngleMeasurement[];
+  recistMeasures?: RecistMeasurement[];
   rois: RoiMeasurement[];
   probes: HuProbe[];
   textAnnotations: TextAnnotation[];
   segments: SegmentItem[];
   comparisonDeltas: ComparisonDeltaEntry[];
   snapshots: CapturedSnapshot[];
+  keyImages?: KeyImageItem[];
+  onAttachKeyImagesToSnapshots?: () => number;
   onToggleAnonymize: () => void;
   onCaptureActiveSnapshot: (caption: string) => void;
   onRemoveSnapshot: (id: string) => void;
@@ -129,12 +136,16 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
   measurements3D = [],
   lengths,
   angles,
+  cobbAngles = [],
+  recistMeasures = [],
   rois,
   probes,
   textAnnotations,
   segments,
   comparisonDeltas,
   snapshots,
+  keyImages = [],
+  onAttachKeyImagesToSnapshots,
   onToggleAnonymize,
   onCaptureActiveSnapshot,
   onRemoveSnapshot,
@@ -223,6 +234,8 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     const res = insertMeasurementsDeduplicated(draft, {
       lengths,
       angles,
+      cobbAngles,
+      recistMeasures,
       rois,
       probes,
       segments,
@@ -255,6 +268,12 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     const fullObs = [
       draft.comparison.trim() ? `COMPARACIÓN:\n${draft.comparison.trim()}` : '',
       draft.findings.trim() ? `HALLAZGOS:\n${draft.findings.trim()}` : '',
+      cobbAngles.length > 0
+        ? `ÁNGULOS DE COBB:\n${cobbAngles.map((c, i) => `• C${i + 1} (${c.view} #${c.slice + 1}): ${c.deg.toFixed(1)}°`).join('\n')}`
+        : '',
+      recistMeasures.length > 0
+        ? `MEDICIONES RECIST:\n${recistMeasures.map((r, i) => `• R${i + 1} (${r.view} #${r.slice + 1}): ${r.longMm.toFixed(1)} × ${r.shortMm.toFixed(1)} mm`).join('\n')}`
+        : '',
       measurements3D.length > 0
         ? `MEDICIONES 3D:\n${measurements3D.map((m) => `• ${m.label}: ${m.value.toFixed(1)} ${m.unit}`).join('\n')}`
         : ''
@@ -809,6 +828,22 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
                           <Camera className="h-3 w-3" /> Capturar ({snapshots.length})
                         </button>
                       </div>
+                      {keyImages.length > 0 && onAttachKeyImagesToSnapshots && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const added = onAttachKeyImagesToSnapshots();
+                            setStatus(
+                              added > 0
+                                ? `${added} imagen(es) clave ★ adjuntada(s) al informe PDF.`
+                                : 'Las imágenes clave ★ ya estaban adjuntadas al informe.'
+                            );
+                          }}
+                          className="w-full rounded border border-amber-400 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                        >
+                          Adjuntar imágenes clave ★ al PDF ({keyImages.length})
+                        </button>
+                      )}
                       {snapshots.length > 0 && (
                         <div className="flex gap-1.5 overflow-x-auto pt-1">
                           {snapshots.map((sn) => (

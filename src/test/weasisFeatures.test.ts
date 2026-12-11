@@ -31,12 +31,19 @@ import {
 } from '../dicom/dicomCompanionReader';
 import {
   buildEncapsulatedPdfDicom,
+  buildImageDicomized,
   exportAnnotationsToXml,
   exportStudyDicomDirZip,
   importAnnotationsFromXml
 } from '../dicom/dicomPackageExporter';
+import { ingestDicomFiles } from '../dicom/dicomLoader';
 import { parseDicomDir } from '../dicom/dicomDirParser';
-import { BUILTIN_REPORT_TEMPLATES, createDraftFromTemplate } from '../utils/reportTemplates';
+import {
+  BUILTIN_REPORT_TEMPLATES,
+  createDraftFromTemplate,
+  insertMeasurementsDeduplicated
+} from '../utils/reportTemplates';
+import { loadSeriesAnnotations, saveSeriesAnnotations } from '../utils/storagePersistence';
 import {
   applySpatialCalibrationToVolume,
   applyVoiLutNormalized,
@@ -632,5 +639,212 @@ describe('Weasis-inspired DICOM codecs, clinical math, companion I/O & ZIP+DICOM
     const sLate = { seriesUid: 'b', seriesNumber: 2, acquisitionTime: '101200' } as LoadedSeries;
     const sEarly = { seriesUid: 'a', seriesNumber: 3, acquisitionTime: '100100' } as LoadedSeries;
     expect(detectMultiphaseSeries([sLate, sEarly]).map((s) => s.seriesUid)).toEqual(['a', 'b']);
+  });
+
+  it('re-ingests Dicomizer RGB Secondary Capture, companions (SEG/SR), and Encapsulated PDF via ingestDicomFiles', async () => {
+    const w = 12;
+    const h = 10;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      rgba[i * 4] = 200;
+      rgba[i * 4 + 1] = 100;
+      rgba[i * 4 + 2] = 50;
+      rgba[i * 4 + 3] = 255;
+    }
+    const scBytes = buildImageDicomized({
+      rgba,
+      width: w,
+      height: h,
+      patientName: 'TEST^SC',
+      patientId: 'SC-01',
+      studyDesc: 'Dicomizer Test',
+      seriesDesc: 'Foto Externa'
+    });
+    const scCopy = new Uint8Array(scBytes.byteLength);
+    scCopy.set(scBytes);
+    const scFile = new File([scCopy.buffer], 'capture_SC.dcm', { type: 'application/dicom' });
+
+    const vol = makeSyntheticVolume();
+    const srRes = buildDicomSr({
+      volume: vol,
+      draft: createDraftFromTemplate(vol.meta.seriesInstanceUid!, BUILTIN_REPORT_TEMPLATES[0]),
+      lengths: [],
+      angles: [],
+      rois: [],
+      probes: [],
+      segments: [],
+      anonymize: false
+    });
+    const srCopy = new Uint8Array(srRes.bytes.byteLength);
+    srCopy.set(srRes.bytes);
+    const srFile = new File([srCopy.buffer], 'report_SR.dcm', { type: 'application/dicom' });
+
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+    const encPdf = buildEncapsulatedPdfDicom({
+      pdfBytes,
+      patientName: 'TEST^PDF',
+      patientId: 'PDF-01',
+      studyDesc: 'Doc',
+      documentTitle: 'Informe PDF'
+    });
+    const encCopy = new Uint8Array(encPdf.bytes.byteLength);
+    encCopy.set(encPdf.bytes);
+    const pdfDcmFile = new File([encCopy.buffer], 'doc_encapsulated.dcm', { type: 'application/dicom' });
+
+    const mask = new Uint8Array(vol.nx * vol.ny * vol.nz);
+    mask[0] = 1;
+    const segRes = buildDicomSeg({
+      volume: vol,
+      maskData: mask,
+      segments: [
+        {
+          id: 1,
+          name: 'Lesion',
+          preset: 'custom',
+          color: '#38BDF8',
+          visible: true,
+          opacity: 0.8,
+          voxelCount: 1,
+          volumeMl: 0.1,
+          meanHU: 40,
+          maxHU: 60,
+          seedHU: 40,
+          method: 'manual'
+        }
+      ],
+      anonymize: false
+    });
+    const segCopy = new Uint8Array(segRes.bytes.byteLength);
+    segCopy.set(segRes.bytes);
+    const segFile = new File([segCopy.buffer], 'mask_SEG.dcm', { type: 'application/dicom' });
+
+    const loaded = await ingestDicomFiles([scFile, srFile, pdfDcmFile, segFile]);
+    expect(loaded.aborted).toBe(false);
+    expect(loaded.series.length).toBe(1);
+    expect(loaded.series[0].cols).toBe(w);
+    expect(loaded.series[0].rows).toBe(h);
+    expect(loaded.series[0].volume.meta.defaultWW).toBe(255);
+    expect(loaded.series[0].volume.meta.defaultWL).toBe(128);
+    // Luminance of RGB(200, 100, 50) = round(0.299*200 + 0.587*100 + 0.114*50) = 124
+    expect(loaded.series[0].volume.data[0]).toBe(124);
+
+    expect(loaded.companions?.map((c) => c.kind).sort()).toEqual(['SEG', 'SR']);
+    expect(loaded.encapsulatedPdfs?.length).toBe(1);
+    expect(loaded.encapsulatedPdfs?.[0].pdfBytes.slice(0, 4)).toEqual(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+  });
+
+  it('persists Cobb, RECIST, PHI shutters & Key Images per series and deduplicates them in structured reports', () => {
+    const store = new Map<string, string>();
+    const storageMock = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      }
+    };
+    const prevWin = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      value: { localStorage: storageMock },
+      configurable: true,
+      writable: true
+    });
+    try {
+      const seriesUid = '1.2.826.test.cobb.recist';
+      const heavyThumb = `data:image/jpeg;base64,${'A'.repeat(26000)}`;
+      saveSeriesAnnotations({
+        seriesUid,
+        updatedAt: '2026-12-10T00:00:00Z',
+        lengths: [],
+        angles: [],
+        cobbAngles: [
+          {
+            id: 1,
+            view: 'coronal',
+            slice: 4,
+            a1: { u: 1, v: 1 },
+            a2: { u: 10, v: 2 },
+            b1: { u: 1, v: 20 },
+            b2: { u: 10, v: 15 },
+            deg: 21.4
+          }
+        ],
+        recistMeasures: [
+          {
+            id: 2,
+            view: 'axial',
+            slice: 6,
+            l1: { u: 2, v: 2 },
+            l2: { u: 12, v: 2 },
+            longMm: 18.5,
+            s1: { u: 7, v: -2 },
+            s2: { u: 7, v: 6 },
+            shortMm: 11.2
+          }
+        ],
+        rois: [],
+        probes: [],
+        textAnnotations: [],
+        shutterBoxes: [
+          { id: 3, view: 'axial', applyAllSlices: true, slice: 0, u1: 0, v1: 0, u2: 20, v2: 20 }
+        ],
+        keyImages: [
+          {
+            id: 'ki-persist',
+            seriesUid,
+            view: 'axial',
+            slice: 6,
+            ww: 400,
+            wl: 40,
+            note: 'Lesión hepática',
+            thumbnailDataUrl: heavyThumb,
+            createdAt: '2026-12-10T00:00:00Z'
+          }
+        ]
+      });
+
+      const restored = loadSeriesAnnotations(seriesUid);
+      expect(restored).not.toBeNull();
+      expect(restored!.cobbAngles?.length).toBe(1);
+      expect(restored!.cobbAngles![0].deg).toBeCloseTo(21.4, 2);
+      expect(restored!.recistMeasures?.length).toBe(1);
+      expect(restored!.recistMeasures![0].longMm).toBeCloseTo(18.5, 2);
+      expect(restored!.shutterBoxes?.length).toBe(1);
+      expect(restored!.keyImages?.length).toBe(1);
+      // Oversized thumbnail must be stripped to protect localStorage quota
+      expect(restored!.keyImages![0].thumbnailDataUrl).toBeUndefined();
+
+      const draft = createDraftFromTemplate(seriesUid, BUILTIN_REPORT_TEMPLATES[0]);
+      const first = insertMeasurementsDeduplicated(draft, {
+        lengths: [],
+        angles: [],
+        cobbAngles: restored!.cobbAngles,
+        recistMeasures: restored!.recistMeasures,
+        rois: [],
+        probes: [],
+        segments: []
+      });
+      expect(first.addedCount).toBe(2);
+      expect(first.draft.findings).toContain('Ángulo de Cobb C1');
+      expect(first.draft.findings).toContain('RECIST R1');
+
+      const second = insertMeasurementsDeduplicated(first.draft, {
+        lengths: [],
+        angles: [],
+        cobbAngles: restored!.cobbAngles,
+        recistMeasures: restored!.recistMeasures,
+        rois: [],
+        probes: [],
+        segments: []
+      });
+      expect(second.addedCount).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        value: prevWin,
+        configurable: true,
+        writable: true
+      });
+    }
   });
 });

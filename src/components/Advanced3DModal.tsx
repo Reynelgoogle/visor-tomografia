@@ -2,17 +2,22 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bone,
+  Box,
   Download,
+  Maximize2,
+  Minimize2,
   Navigation,
   Plus,
   RotateCcw,
   Ruler,
   Trash2,
+  Undo2,
   X
 } from 'lucide-react';
 import type {
   CenterlineCrossSection,
   Measurement3D,
+  Plane2D,
   SegmentItem,
   VolumeData
 } from '../types/dicom';
@@ -27,6 +32,7 @@ import {
   generateStraightenedCpr,
   restoreHiddenVoxelsInMask
 } from '../utils/advanced3dEngine';
+import { extractMprSliceHU, getPlaneDims, uvToVoxel } from '../utils/mprEngine';
 
 interface Advanced3DModalProps {
   open: boolean;
@@ -39,12 +45,24 @@ interface Advanced3DModalProps {
   measurements3D: Measurement3D[];
   onChangeMeasurements3D: (next: Measurement3D[]) => void;
   onJumpToVoxel: (pt: { x: number; y: number; z: number }) => void;
+  onEnsureMask?: () => Uint8Array;
+  onEnable3D?: () => void;
   onMaskMutated: () => void;
   onAudit?: (action: string, detail: string) => void;
   onClose: () => void;
 }
 
 type AdvTab = 'cpr' | 'measure3d' | 'bone' | 'mesh';
+
+function voxelToPlaneUv(
+  vol: VolumeData,
+  plane: Plane2D,
+  pt: { x: number; y: number; z: number }
+): { u: number; v: number } {
+  if (plane === 'axial') return { u: pt.x, v: pt.y };
+  if (plane === 'coronal') return { u: pt.x, v: vol.nz - 1 - pt.z };
+  return { u: pt.y, v: vol.nz - 1 - pt.z };
+}
 
 export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
   open,
@@ -57,11 +75,19 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
   measurements3D,
   onChangeMeasurements3D,
   onJumpToVoxel,
+  onEnsureMask,
+  onEnable3D,
   onMaskMutated,
   onAudit,
   onClose
 }) => {
   const [tab, setTab] = useState<AdvTab>('cpr');
+  const [docked, setDocked] = useState(false);
+
+  // Embedded interactive mini-MPR picker
+  const [pickerPlane, setPickerPlane] = useState<Plane2D>('axial');
+  const [pickerPos, setPickerPos] = useState(currentPos);
+  const pickerCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // CPR / Centerline state
   const [seeds, setSeeds] = useState<Array<{ x: number; y: number; z: number }>>([]);
@@ -88,6 +114,17 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
     elapsedMs: number;
   } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setPickerPos(currentPos);
+    } else {
+      setDocked(false);
+      setFlyPlaying(false);
+    }
+    // Sync picker on open only so user can scroll independently inside mini-MPR
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const centerline = useMemo(
     () => (seeds.length >= 2 ? buildResampledCenterline(volume, seeds, 1.2) : []),
@@ -133,23 +170,89 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
     );
   }, [cprData, activeIdx, volume, centerline, lumenThresh, cprHalfW, refSection]);
 
-  // Virtual fly-through playback along centerline
+  // Virtual fly-through timer
   useEffect(() => {
     if (!flyPlaying || centerline.length < 2) return;
     const id = window.setInterval(() => {
-      setActiveIdx((prev) => {
-        const next = (prev + 1) % centerline.length;
-        const pt = centerline[next];
-        if (pt) onJumpToVoxel({ x: Math.round(pt.x), y: Math.round(pt.y), z: Math.round(pt.z) });
-        return next;
-      });
+      setActiveIdx((prev) => (prev + 1) % centerline.length);
     }, 120);
     return () => window.clearInterval(id);
-  }, [flyPlaying, centerline, onJumpToVoxel]);
+  }, [flyPlaying, centerline.length]);
+
+  // Synchronize viewer voxel cleanly outside state updater during fly-through
+  useEffect(() => {
+    if (!flyPlaying || centerline.length < 2) return;
+    const pt = centerline[activeIdx];
+    if (pt) {
+      onJumpToVoxel({ x: Math.round(pt.x), y: Math.round(pt.y), z: Math.round(pt.z) });
+    }
+  }, [flyPlaying, activeIdx, centerline, onJumpToVoxel]);
+
+  // Draw interactive mini-MPR picker canvas (for CPR seeds & 3D measurements)
+  useEffect(() => {
+    if (!open || docked || (tab !== 'cpr' && tab !== 'measure3d')) return;
+    const canvas = pickerCanvasRef.current;
+    if (!canvas) return;
+    const dims = getPlaneDims(volume, pickerPlane);
+    canvas.width = dims.w;
+    canvas.height = dims.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const huBuf = extractMprSliceHU(volume, pickerPlane, pickerPos, 'thin', 10, 0, undefined, 0, 'linear');
+    const img = ctx.createImageData(dims.w, dims.h);
+    const low = wl - ww / 2;
+    const inv = 255 / Math.max(1, ww);
+    for (let i = 0; i < huBuf.length; i++) {
+      let v = Math.round((huBuf[i] - low) * inv);
+      if (v < 0) v = 0;
+      else if (v > 255) v = 255;
+      const o = i * 4;
+      img.data[o] = v;
+      img.data[o + 1] = v;
+      img.data[o + 2] = v;
+      img.data[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Draw existing points (yellow for CPR centerline, cyan for 3D measure)
+    const activePts = tab === 'cpr' ? seeds : pendingPts;
+    const color = tab === 'cpr' ? '#facc15' : '#38bdf8';
+    const scaleFactor = Math.max(1, dims.w / 240);
+
+    if (activePts.length > 1) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6 * scaleFactor;
+      ctx.beginPath();
+      activePts.forEach((pt, idx) => {
+        const uv = voxelToPlaneUv(volume, pickerPlane, pt);
+        if (idx === 0) ctx.moveTo(uv.u, uv.v);
+        else ctx.lineTo(uv.u, uv.v);
+      });
+      ctx.stroke();
+    }
+
+    activePts.forEach((pt, idx) => {
+      const uv = voxelToPlaneUv(volume, pickerPlane, pt);
+      const onSlice =
+        (pickerPlane === 'axial' && Math.abs(pt.z - pickerPos.z) <= 1) ||
+        (pickerPlane === 'coronal' && Math.abs(pt.y - pickerPos.y) <= 1) ||
+        (pickerPlane === 'sagital' && Math.abs(pt.x - pickerPos.x) <= 1);
+      ctx.fillStyle = onSlice ? color : 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.arc(uv.u, uv.v, 3.5 * scaleFactor, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold ${Math.round(9 * scaleFactor)}px ui-monospace, monospace`;
+      ctx.fillText(String(idx + 1), uv.u + 4.5 * scaleFactor, uv.v - 3 * scaleFactor);
+      ctx.fillStyle = color;
+      ctx.fillText(String(idx + 1), uv.u + 4 * scaleFactor, uv.v - 3.5 * scaleFactor);
+    });
+  }, [open, docked, tab, volume, pickerPlane, pickerPos, ww, wl, seeds, pendingPts]);
 
   // Draw CPR & cross-section canvases
   useEffect(() => {
-    if (!open || tab !== 'cpr') return;
+    if (!open || docked || tab !== 'cpr') return;
     const low = wl - ww / 2;
     const inv = 255 / Math.max(1, ww);
 
@@ -171,7 +274,6 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
           img.data[o + 3] = 255;
         }
         ctx.putImageData(img, 0, 0);
-        // Active line & reference line
         const ry = Math.min(c.height - 1, Math.max(0, refIdx));
         ctx.strokeStyle = '#10b981';
         ctx.beginPath();
@@ -186,7 +288,6 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
         ctx.lineTo(c.width, ay + 0.5);
         ctx.stroke();
 
-        // Centerline axis
         ctx.strokeStyle = 'rgba(250,204,21,0.5)';
         ctx.beginPath();
         ctx.moveTo(c.width / 2, 0);
@@ -218,7 +319,7 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
         ctx.putImageData(img, 0, 0);
       }
     }
-  }, [open, tab, cprData, activeSection, ww, wl, activeIdx, refIdx, lumenThresh]);
+  }, [open, docked, tab, cprData, activeSection, ww, wl, activeIdx, refIdx, lumenThresh]);
 
   if (!open) return null;
 
@@ -230,6 +331,32 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
     a.download = fileName;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handlePickerClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = pickerCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const u = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
+    const v = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
+    const vox = uvToVoxel(volume, pickerPlane, u, v, pickerPos);
+    setPickerPos(vox);
+    onJumpToVoxel(vox);
+    if (tab === 'cpr') {
+      setSeeds((prev) => [...prev, vox]);
+    } else if (tab === 'measure3d') {
+      setPendingPts((prev) => [...prev, vox]);
+    }
+  };
+
+  const handlePickerWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const dims = getPlaneDims(volume, pickerPlane);
+    const delta = e.deltaY > 0 ? 1 : -1;
+    setPickerPos((prev) => ({
+      ...prev,
+      [dims.axis]: Math.max(0, Math.min(dims.maxSlice, prev[dims.axis] + delta))
+    }));
   };
 
   const handleExportCprCsv = () => {
@@ -284,13 +411,14 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
   };
 
   const handleBoneAction = (previewOnly: boolean) => {
-    if (!maskData) {
-      setStatusMsg('No hay máscara de segmentación inicializada para aplicar eliminación de hueso.');
+    const activeMask = maskData ?? onEnsureMask?.() ?? null;
+    if (!activeMask) {
+      setStatusMsg('No se pudo inicializar la máscara 3D para este volumen.');
       return;
     }
     const res = computeAngioBoneRemoval({
       volume,
-      maskData,
+      maskData: activeMask,
       boneThresholdHU: boneThresh,
       dilateVoxels: boneDilate,
       protectSegmentIds: protectIds,
@@ -304,7 +432,7 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
         `Eliminación de hueso aplicada (≥${boneThresh} HU, ${res.hiddenVoxels} vóxeles ocultos)`
       );
       setStatusMsg(
-        `Eliminación de hueso aplicada: ${res.hiddenVoxels.toLocaleString()} vóxeles (${res.percentVolume}%) ocultos en 3D. Reversible.`
+        `Hueso ocultado en 3D: ${res.hiddenVoxels.toLocaleString()} vóxeles (${res.percentVolume}%). Activa la vista 3D si aún estás en 1×3 MPR.`
       );
     } else {
       setStatusMsg(
@@ -314,7 +442,10 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
   };
 
   const handleRestoreBone = () => {
-    if (!maskData) return;
+    if (!maskData) {
+      setStatusMsg('No hay vóxeles ocultos actualmente.');
+      return;
+    }
     const n = restoreHiddenVoxelsInMask(maskData);
     onMaskMutated();
     setStatusMsg(`Restaurados ${n.toLocaleString()} vóxeles ocultos en la vista 3D.`);
@@ -329,6 +460,159 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
     setStatusMsg(`OBJ exportado: ${res.vertexCount.toLocaleString()} vértices, ${res.faceCount.toLocaleString()} triángulos.`);
   };
 
+  // Compact docked bar so users can navigate the big main MPR viewports & capture points directly
+  if (docked) {
+    const ptCount = tab === 'cpr' ? seeds.length : pendingPts.length;
+    return (
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-auto flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl border border-[#24406F]/60 bg-[#FBFAF6] shadow-2xl text-xs">
+        <span className="font-semibold text-[#24406F]">
+          {tab === 'cpr' ? 'CPR / Centerline' : 'Medición 3D'}
+        </span>
+        <span className="font-mono text-[#6A6E78]">
+          Cursor ({currentPos.x}, {currentPos.y}, {currentPos.z}) · {ptCount} pt(s)
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            if (tab === 'cpr') setSeeds((p) => [...p, { ...currentPos }]);
+            else setPendingPts((p) => [...p, { ...currentPos }]);
+          }}
+          className="inline-flex items-center gap-1 rounded bg-[#24406F] px-2.5 py-1 font-medium text-white hover:bg-[#2E4F80]"
+        >
+          <Plus className="h-3.5 w-3.5" /> Capturar cursor
+        </button>
+        {tab === 'measure3d' && pendingPts.length >= 2 && (
+          <button
+            type="button"
+            onClick={() => {
+              handleAddDistance3D();
+              setDocked(false);
+            }}
+            className="rounded bg-emerald-700 px-2.5 py-1 font-medium text-white hover:bg-emerald-800"
+          >
+            Guardar distancia
+          </button>
+        )}
+        {tab === 'measure3d' && pendingPts.length >= 3 && (
+          <button
+            type="button"
+            onClick={() => {
+              handleAddAngle3D();
+              setDocked(false);
+            }}
+            className="rounded bg-emerald-700 px-2.5 py-1 font-medium text-white hover:bg-emerald-800"
+          >
+            Guardar ángulo
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setDocked(false)}
+          className="inline-flex items-center gap-1 rounded border border-[#24406F] bg-[#EEF2F7] px-2.5 py-1 font-semibold text-[#24406F]"
+        >
+          <Maximize2 className="h-3 w-3" /> Restaurar ventana
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 text-[#6A6E78] hover:text-[#191C24]"
+          aria-label="Cerrar"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  const pickerDims = getPlaneDims(volume, pickerPlane);
+  const pickerSliceVal = pickerPos[pickerDims.axis];
+
+  const renderInteractiveMiniMpr = (helpText: string, pointCount: number, onUndo: () => void, onClear: () => void) => (
+    <div className="rounded-lg border border-[#DEDAD0] bg-[#F6F3EC] p-2.5 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="inline-flex rounded border border-[#D2CCBE] bg-[#FBFAF6] p-0.5 text-[11px]">
+          {(['axial', 'coronal', 'sagital'] as Plane2D[]).map((pl) => (
+            <button
+              key={pl}
+              type="button"
+              onClick={() => setPickerPlane(pl)}
+              className={`px-2 py-0.5 rounded capitalize font-medium ${
+                pickerPlane === pl ? 'bg-[#24406F] text-white' : 'text-[#3A3D45] hover:bg-[#EFECE3]'
+              }`}
+            >
+              {pl}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setDocked(true)}
+          title="Minimizar para hacer clic en los visores grandes"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#24406F] hover:underline"
+        >
+          <Minimize2 className="h-3 w-3" /> Usar visor grande
+        </button>
+      </div>
+
+      <p className="text-[11px] text-[#3A3D45] leading-snug">{helpText}</p>
+
+      <div className="relative bg-black rounded border border-[#D2CCBE] overflow-hidden flex items-center justify-center">
+        <canvas
+          ref={pickerCanvasRef}
+          onClick={handlePickerClick}
+          onWheel={handlePickerWheel}
+          className="w-full max-h-56 object-contain cursor-crosshair"
+        />
+        <span className="absolute top-1 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white pointer-events-none">
+          {pickerPlane.toUpperCase()} #{pickerSliceVal + 1}/{pickerDims.maxSlice + 1}
+        </span>
+      </div>
+
+      <input
+        type="range"
+        min={0}
+        max={pickerDims.maxSlice}
+        value={pickerSliceVal}
+        onChange={(e) => {
+          const val = Number(e.target.value);
+          setPickerPos((prev) => ({ ...prev, [pickerDims.axis]: val }));
+        }}
+        className="w-full"
+      />
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (tab === 'cpr') setSeeds((p) => [...p, { ...currentPos }]);
+            else setPendingPts((p) => [...p, { ...currentPos }]);
+          }}
+          className="inline-flex items-center gap-1 rounded border border-[#24406F]/50 bg-[#FBFAF6] px-2 py-1 text-[11px] font-medium text-[#24406F] hover:bg-[#EEF2F7]"
+        >
+          <Plus className="h-3 w-3" /> + Cursor MPR
+        </button>
+        {pointCount > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={onUndo}
+              className="inline-flex items-center gap-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] px-2 py-1 text-[11px]"
+            >
+              <Undo2 className="h-3 w-3" /> Deshacer
+            </button>
+            <button
+              type="button"
+              onClick={onClear}
+              className="rounded border border-[#D2CCBE] bg-[#FBFAF6] px-2 py-1 text-[11px] text-rose-700"
+            >
+              Limpiar
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
@@ -336,13 +620,13 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
       aria-modal="true"
       aria-label="Herramientas 3D avanzadas"
     >
-      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[#D2CCBE] bg-[#FBFAF6] text-[#191C24] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-[#D2CCBE] bg-[#FBFAF6] text-[#191C24] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#DEDAD0] bg-[#F5F2EB] px-4 py-3">
           <div>
             <h2 className="text-sm font-semibold">Herramientas 3D avanzadas</h2>
             <p className="text-[11px] text-[#6A6E78]">
-              Cursor actual: ({currentPos.x}, {currentPos.y}, {currentPos.z}) · Espaciado {volume.spx.toFixed(2)}×{volume.spy.toFixed(2)}×{volume.spz.toFixed(2)} mm
+              Cursor visor: ({currentPos.x}, {currentPos.y}, {currentPos.z}) · Espaciado {volume.spx.toFixed(2)}×{volume.spy.toFixed(2)}×{volume.spz.toFixed(2)} mm
             </p>
           </div>
           <button
@@ -356,7 +640,7 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-[#DEDAD0] bg-[#F6F3EC] px-4 text-xs">
+        <div className="flex border-b border-[#DEDAD0] bg-[#F6F3EC] px-4 text-xs overflow-x-auto">
           {(
             [
               ['cpr', 'CPR / Centerline', Activity],
@@ -372,7 +656,7 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
                 setTab(id);
                 setStatusMsg(null);
               }}
-              className={`flex items-center gap-1.5 border-b-2 px-3 py-2 font-medium ${
+              className={`flex items-center gap-1.5 border-b-2 px-3 py-2 font-medium whitespace-nowrap ${
                 tab === id
                   ? 'border-[#24406F] text-[#24406F]'
                   : 'border-transparent text-[#6A6E78] hover:text-[#191C24]'
@@ -385,41 +669,40 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
         </div>
 
         {statusMsg && (
-          <div className="border-b border-[#DEDAD0] bg-[#EEF2F7] px-4 py-1.5 text-xs text-[#24406F]">
-            {statusMsg}
+          <div className="border-b border-[#DEDAD0] bg-[#EEF2F7] px-4 py-1.5 text-xs text-[#24406F] flex items-center justify-between gap-2">
+            <span>{statusMsg}</span>
+            {tab === 'bone' && onEnable3D && (
+              <button
+                type="button"
+                onClick={() => {
+                  onEnable3D();
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1 rounded bg-[#24406F] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#2E4F80]"
+              >
+                <Box className="h-3 w-3" /> Ver resultado en 3D
+              </button>
+            )}
           </div>
         )}
 
         <div className="flex-1 overflow-y-auto p-4 text-xs">
           {tab === 'cpr' && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[290px_1fr_220px]">
               <div className="space-y-3">
-                <p className="text-[11px] text-[#3A3D45]">
-                  Navega en los planos MPR y pulsa <strong>+ Punto desde cursor</strong> para trazar la línea central (vaso, uréter, vía aérea).
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSeeds((prev) => [...prev, { ...currentPos }])}
-                    className="inline-flex items-center gap-1 rounded bg-[#24406F] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#2E4F80]"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Punto desde cursor
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSeeds([]);
-                      setFlyPlaying(false);
-                    }}
-                    className="rounded border border-[#D2CCBE] bg-[#F6F3EC] px-2 py-1.5 text-[11px]"
-                  >
-                    Limpiar
-                  </button>
-                </div>
+                {renderInteractiveMiniMpr(
+                  'Haz clic directamente en los cortes (rueda para avanzar) para trazar el vaso o estructura.',
+                  seeds.length,
+                  () => setSeeds((prev) => prev.slice(0, -1)),
+                  () => {
+                    setSeeds([]);
+                    setFlyPlaying(false);
+                  }
+                )}
 
-                <div className="max-h-32 overflow-y-auto rounded border border-[#DEDAD0] bg-[#F6F3EC] p-2 space-y-1">
+                <div className="max-h-24 overflow-y-auto rounded border border-[#DEDAD0] bg-[#F6F3EC] p-2 space-y-1">
                   {seeds.length === 0 ? (
-                    <span className="text-[11px] text-[#8A8C92]">Mínimo 2 puntos para generar CPR.</span>
+                    <span className="text-[11px] text-[#8A8C92]">Mínimo 2 clics para generar plano curvo.</span>
                   ) : (
                     seeds.map((p, idx) => (
                       <div key={idx} className="flex items-center justify-between font-mono text-[10.5px]">
@@ -481,16 +764,44 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
                     className="w-full"
                   />
                 </label>
+              </div>
 
-                {centerline.length >= 2 && (
-                  <div className="space-y-2 border-t border-[#DEDAD0] pt-2">
-                    <label className="block text-[11px]">
-                      <span className="flex justify-between">
-                        <span>Posición longitudinal</span>
-                        <span className="font-mono">
-                          {centerline[Math.min(centerline.length - 1, activeIdx)]?.arcLengthMm.toFixed(1)} mm
-                        </span>
-                      </span>
+              {/* Straightened CPR canvas */}
+              <div className="flex flex-col rounded border border-[#DEDAD0] bg-black p-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono text-[10px] text-neutral-300">
+                    CPR RECTIFICADO {centerline.length >= 2 ? `(${centerline[centerline.length - 1].arcLengthMm.toFixed(1)} mm)` : ''}
+                  </span>
+                  {centerline.length >= 2 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setRefIdx(activeIdx)}
+                        className="rounded bg-emerald-900/70 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-800"
+                      >
+                        Ref aquí
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFlyPlaying((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded bg-sky-900/70 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-800"
+                      >
+                        <Navigation className="h-2.5 w-2.5" /> {flyPlaying ? 'Pausar' : 'Fly'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportCprCsv}
+                        className="inline-flex items-center gap-1 rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-200 hover:bg-neutral-700"
+                      >
+                        <Download className="h-2.5 w-2.5" /> CSV
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {cprData ? (
+                  <>
+                    <canvas ref={cprCanvasRef} className="max-h-80 w-auto mx-auto flex-1 object-contain" />
+                    <div className="mt-2 px-1">
                       <input
                         type="range"
                         min={0}
@@ -504,44 +815,11 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
                         }}
                         className="w-full"
                       />
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setRefIdx(activeIdx)}
-                        className="rounded border border-emerald-400 bg-emerald-50 px-2 py-1 text-[10.5px] text-emerald-900"
-                      >
-                        Fijar referencia aquí
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFlyPlaying((v) => !v)}
-                        className="inline-flex items-center gap-1 rounded border border-[#24406F] bg-[#FBFAF6] px-2 py-1 text-[10.5px] text-[#24406F]"
-                      >
-                        <Navigation className="h-3 w-3" /> {flyPlaying ? 'Pausar fly-through' : 'Fly-through'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExportCprCsv}
-                        className="inline-flex items-center gap-1 rounded border border-[#D2CCBE] bg-[#F6F3EC] px-2 py-1 text-[10.5px]"
-                      >
-                        <Download className="h-3 w-3" /> CSV
-                      </button>
                     </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Straightened CPR canvas */}
-              <div className="flex flex-col items-center rounded border border-[#DEDAD0] bg-black p-2">
-                <span className="mb-1 self-start font-mono text-[10px] text-neutral-300">
-                  CPR RECTIFICADO {centerline.length >= 2 ? `(${centerline[centerline.length - 1].arcLengthMm.toFixed(1)} mm)` : ''}
-                </span>
-                {cprData ? (
-                  <canvas ref={cprCanvasRef} className="max-h-72 w-auto flex-1 object-contain" />
+                  </>
                 ) : (
-                  <div className="flex h-64 items-center justify-center text-[11px] text-neutral-400">
-                    Añade ≥2 puntos para calcular el plano curvo
+                  <div className="flex h-72 items-center justify-center text-center px-4 text-[11px] text-neutral-400">
+                    Haz clic en ≥2 puntos del corte izquierdo para enderezar el vaso o uréter y calcular su lumen.
                   </div>
                 )}
               </div>
@@ -576,88 +854,83 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
           )}
 
           {tab === 'measure3d' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 rounded border border-[#DEDAD0] bg-[#F6F3EC] p-3">
-                <input
-                  type="text"
-                  value={m3dLabel}
-                  onChange={(e) => setM3dLabel(e.target.value)}
-                  placeholder="Etiqueta opcional (ej. Cuello aórtico)"
-                  className="rounded border border-[#D2CCBE] bg-[#FBFAF6] px-2 py-1 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => setPendingPts((p) => [...p, { ...currentPos }])}
-                  className="inline-flex items-center gap-1 rounded bg-[#24406F] px-2.5 py-1 text-xs text-white"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Capturar cursor ({pendingPts.length})
-                </button>
-                <button
-                  type="button"
-                  disabled={pendingPts.length < 2}
-                  onClick={handleAddDistance3D}
-                  className="rounded border border-[#24406F] bg-[#FBFAF6] px-2.5 py-1 text-xs text-[#24406F] disabled:opacity-40"
-                >
-                  Guardar distancia 3D (2 pts)
-                </button>
-                <button
-                  type="button"
-                  disabled={pendingPts.length < 3}
-                  onClick={handleAddAngle3D}
-                  className="rounded border border-[#24406F] bg-[#FBFAF6] px-2.5 py-1 text-xs text-[#24406F] disabled:opacity-40"
-                >
-                  Guardar ángulo 3D (3 pts)
-                </button>
-                {pendingPts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setPendingPts([])}
-                    className="text-[11px] text-[#6A6E78] hover:underline"
-                  >
-                    Vaciar puntos
-                  </button>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[310px_1fr]">
+              <div className="space-y-2.5">
+                {renderInteractiveMiniMpr(
+                  'Haz clic en 2 puntos (en cualquier corte) para distancia 3D real, o 3 puntos para ángulo espacial.',
+                  pendingPts.length,
+                  () => setPendingPts((prev) => prev.slice(0, -1)),
+                  () => setPendingPts([])
                 )}
               </div>
 
-              {measurements3D.length === 0 ? (
-                <p className="py-8 text-center text-[#6A6E78]">
-                  Aún no hay mediciones 3D reales registradas en esta serie.
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  {measurements3D.map((m) => (
-                    <div
-                      key={m.id}
-                      className="flex items-center justify-between rounded border border-[#DEDAD0] bg-[#F6F3EC] px-3 py-2"
-                    >
-                      <div>
-                        <span className="font-semibold">{m.label}</span>
-                        <span className="ml-2 font-mono text-[#24406F]">
-                          {m.value.toFixed(m.unit === 'mm' ? 2 : 1)} {m.unit}
-                        </span>
-                        <span className="ml-2 font-mono text-[10.5px] text-[#6A6E78]">
-                          ({m.kind === 'distance3d' ? 'Euclidiana 3D' : 'Ángulo espacial'})
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onChangeMeasurements3D(measurements3D.filter((x) => x.id !== m.id))}
-                        className="rounded p-1 text-[#6A6E78] hover:text-red-700"
-                        aria-label="Eliminar medición 3D"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2 rounded border border-[#DEDAD0] bg-[#F6F3EC] p-3">
+                  <input
+                    type="text"
+                    value={m3dLabel}
+                    onChange={(e) => setM3dLabel(e.target.value)}
+                    placeholder="Etiqueta opcional (ej. Cuello aórtico)"
+                    className="flex-1 min-w-[160px] rounded border border-[#D2CCBE] bg-[#FBFAF6] px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={pendingPts.length < 2}
+                    onClick={handleAddDistance3D}
+                    className="rounded bg-[#24406F] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-40"
+                  >
+                    Guardar distancia 3D ({pendingPts.length}/2)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pendingPts.length < 3}
+                    onClick={handleAddAngle3D}
+                    className="rounded border border-[#24406F] bg-[#FBFAF6] px-2.5 py-1 text-xs font-medium text-[#24406F] disabled:opacity-40"
+                  >
+                    Guardar ángulo 3D ({pendingPts.length}/3)
+                  </button>
                 </div>
-              )}
+
+                {measurements3D.length === 0 ? (
+                  <p className="py-10 text-center text-[#6A6E78]">
+                    Marca 2 o 3 puntos en el visor izquierdo para registrar mediciones 3D reales en milímetros o grados (también se exportan al informe PDF).
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {measurements3D.map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between rounded border border-[#DEDAD0] bg-[#F6F3EC] px-3 py-2"
+                      >
+                        <div>
+                          <span className="font-semibold">{m.label}</span>
+                          <span className="ml-2 font-mono text-[#24406F] font-semibold">
+                            {m.value.toFixed(m.unit === 'mm' ? 2 : 1)} {m.unit}
+                          </span>
+                          <span className="ml-2 font-mono text-[10.5px] text-[#6A6E78]">
+                            ({m.kind === 'distance3d' ? 'Euclidiana 3D' : 'Ángulo espacial'})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onChangeMeasurements3D(measurements3D.filter((x) => x.id !== m.id))}
+                          className="rounded p-1 text-[#6A6E78] hover:text-red-700"
+                          aria-label="Eliminar medición 3D"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {tab === 'bone' && (
             <div className="space-y-3">
               <p className="text-[#3A3D45]">
-                Oculta tejido óseo de alta densidad en la vista 3D usando el bit reversible de máscara (no altera las unidades HU originales del volumen).
+                Oculta tejido óseo de alta densidad en la vista 3D de forma instantánea y reversible (no modifica las unidades HU originales del estudio).
               </p>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <label className="rounded border border-[#DEDAD0] bg-[#F6F3EC] p-3">
@@ -757,7 +1030,7 @@ export const Advanced3DModal: React.FC<Advanced3DModalProps> = ({
               </p>
               {segments.filter((s) => s.voxelCount > 0).length === 0 ? (
                 <p className="py-8 text-center text-[#6A6E78]">
-                  Segmenta primero una estructura para habilitar la exportación de malla OBJ.
+                  Segmenta primero una estructura con «Aislar» o «Pincel» en el panel derecho para exportar su malla OBJ.
                 </p>
               ) : (
                 segments

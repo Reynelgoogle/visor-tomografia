@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Cpu, Crosshair, Play, Square, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Cpu, Crosshair, Play, Square, X } from 'lucide-react';
 import type { AiInferenceFinding, SegmentItem, VolumeData } from '../types/dicom';
 import {
   AI_CLINICAL_DISCLAIMER,
@@ -40,6 +40,7 @@ export const AiQuantModal: React.FC<AiQuantModalProps> = ({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [progressMsg, setProgressMsg] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -60,9 +61,12 @@ export const AiQuantModal: React.FC<AiQuantModalProps> = ({
     }
     const plugin = plugins.find((p) => p.id === pluginId);
     if (!plugin) return;
+
+    // Seamless 1-click opt-in if user explicitly triggers execution
     if (!enabledIds.includes(pluginId)) {
-      setError('Activa primero el plugin con su interruptor (desactivado por defecto).');
-      return;
+      const next = [...enabledIds, pluginId];
+      setEnabledIds(next);
+      saveEnabledAiPluginIds(next);
     }
 
     const ctrl = new AbortController();
@@ -99,21 +103,43 @@ export const AiQuantModal: React.FC<AiQuantModalProps> = ({
     onChangeFindings(res.findings);
   };
 
+  const handleCopyFindings = async () => {
+    if (findings.length === 0 && !summary) return;
+    const text = [
+      summary ?? '',
+      ...findings.map(
+        (f) =>
+          `- ${f.category}: ${f.label}${
+            typeof f.volumeMl === 'number' ? ` (${f.volumeMl.toFixed(3)} mL)` : ''
+          }`
+      )
+    ]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError('No se pudo copiar al portapapeles.');
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="IA y cuantificación determinista"
+      aria-label="Cuantificación automática local"
     >
       <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#D2CCBE] bg-[#FBFAF6] text-[#191C24] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[#DEDAD0] bg-[#F5F2EB] px-4 py-3">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4 text-[#24406F]" />
             <div>
-              <h2 className="text-sm font-semibold">IA y cuantificación determinista (API v1.0)</h2>
+              <h2 className="text-sm font-semibold">Cuantificación automática local</h2>
               <p className="text-[11px] text-[#6A6E78]">
-                Módulos desactivados por defecto · Ejecución aislada con auditoría local · Sin pesos ML embebidos
+                Histograma HU, score de calcio Agatston y detección determinista de nódulos en local
               </p>
             </div>
           </div>
@@ -195,14 +221,13 @@ export const AiQuantModal: React.FC<AiQuantModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={!isEnabled}
                     onClick={() => void handleRun(pl.id)}
-                    className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-40 ${
+                    className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-[11px] font-medium text-white ${
                       isRunning ? 'bg-amber-700 hover:bg-amber-800' : 'bg-[#24406F] hover:bg-[#2E4F80]'
                     }`}
                   >
                     {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                    {isRunning ? 'Cancelar' : 'Ejecutar'}
+                    {isRunning ? 'Cancelar' : isEnabled ? 'Ejecutar' : 'Activar y ejecutar'}
                   </button>
                 </div>
               );
@@ -228,17 +253,27 @@ export const AiQuantModal: React.FC<AiQuantModalProps> = ({
           {/* Reviewable findings */}
           {findings.length > 0 && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-[#24406F]">
                   Hallazgos para revisión humana ({findings.length})
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => onChangeFindings([])}
-                  className="text-[11px] text-[#6A6E78] hover:text-red-700"
-                >
-                  Limpiar resultados
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyFindings()}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#24406F] hover:underline"
+                  >
+                    {copied ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
+                    {copied ? 'Copiado' : 'Copiar hallazgos'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeFindings([])}
+                    className="text-[11px] text-[#6A6E78] hover:text-red-700"
+                  >
+                    Limpiar resultados
+                  </button>
+                </div>
               </div>
               <div className="max-h-56 overflow-y-auto divide-y divide-[#DEDAD0] rounded border border-[#DEDAD0] bg-white">
                 {findings.map((f) => (

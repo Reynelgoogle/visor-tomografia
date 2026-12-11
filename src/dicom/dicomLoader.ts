@@ -85,6 +85,20 @@ export interface DicomLoadOptions {
   onFileStatus?: (item: ImportQueueItem) => void;
 }
 
+export type DetectedCompanionKind = 'SEG' | 'SR' | 'RTSTRUCT' | 'GSPS' | 'KOS';
+
+export interface DetectedCompanionFile {
+  fileName: string;
+  buffer: ArrayBuffer;
+  kind: DetectedCompanionKind;
+}
+
+export interface DetectedEncapsulatedPdf {
+  fileName: string;
+  pdfBytes: Uint8Array;
+  title: string;
+}
+
 export interface DicomLoadResult {
   series: LoadedSeries[];
   warnings: string[];
@@ -95,6 +109,8 @@ export interface DicomLoadResult {
   dicomDirMissing?: number;
   parseMs?: number;
   reconstructMs?: number;
+  companions?: DetectedCompanionFile[];
+  encapsulatedPdfs?: DetectedEncapsulatedPdf[];
 }
 
 function parseMultiFloat(str?: string): number[] {
@@ -202,7 +218,8 @@ async function decodeJpegBaselineFrame(
   const img = ctx.getImageData(0, 0, cols, rows).data;
   const out = new Uint8Array(rows * cols);
   for (let i = 0; i < out.length; i++) {
-    out[i] = img[i * 4];
+    const o = i * 4;
+    out[i] = Math.round(0.299 * img[o] + 0.587 * img[o + 1] + 0.114 * img[o + 2]);
   }
   return out;
 }
@@ -411,13 +428,54 @@ function readEnhancedFrameOverrides(
   return result;
 }
 
+function samples3ColorToFloat32(
+  rawBytes: Uint8Array,
+  pixelCount: number,
+  planarConfig: number,
+  photometric: string
+): Float32Array {
+  const out = new Float32Array(pixelCount);
+  const isYbr = photometric.startsWith('YBR');
+  if (planarConfig === 1) {
+    const planeSize = Math.min(pixelCount, Math.floor(rawBytes.byteLength / 3));
+    for (let i = 0; i < planeSize; i++) {
+      if (isYbr) {
+        out[i] = rawBytes[i];
+      } else {
+        const r = rawBytes[i];
+        const g = rawBytes[i + planeSize];
+        const b = rawBytes[i + planeSize * 2];
+        out[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      }
+    }
+  } else {
+    const len = Math.min(pixelCount, Math.floor(rawBytes.byteLength / 3));
+    for (let i = 0; i < len; i++) {
+      const o = i * 3;
+      if (isYbr) {
+        out[i] = rawBytes[o];
+      } else {
+        out[i] = Math.round(0.299 * rawBytes[o] + 0.587 * rawBytes[o + 1] + 0.114 * rawBytes[o + 2]);
+      }
+    }
+  }
+  return out;
+}
+
+interface ParsedBufferOutcome {
+  slices: ParsedFrameSlice[];
+  duplicates: number;
+  companionKind?: DetectedCompanionKind;
+  encapsulatedPdf?: DetectedEncapsulatedPdf;
+}
+
 async function parseSingleDicomBuffer(
   buffer: ArrayBuffer,
   collectedTagSeries: Set<string>,
   seenSopUids: Set<string>,
   warnings: string[],
   fileName: string
-): Promise<{ slices: ParsedFrameSlice[]; duplicates: number }> {
+): Promise<ParsedBufferOutcome> {
   const rawByteArray = new Uint8Array(buffer);
   if (rawByteArray.byteLength < 132) {
     throw new Error('Archivo demasiado pequeño para ser DICOM');
@@ -439,6 +497,39 @@ async function parseSingleDicomBuffer(
     throw new Error(err instanceof Error ? err.message : 'No es un archivo DICOM válido');
   }
 
+  const sopClassUid = (dataSet.string('x00080016') || '').trim();
+  const rootModality = (dataSet.string('x00080060') || '').trim().toUpperCase();
+
+  if (sopClassUid === '1.2.840.10008.5.1.4.1.1.66.4' || rootModality === 'SEG') {
+    return { slices: [], duplicates: 0, companionKind: 'SEG' };
+  }
+  if (sopClassUid === '1.2.840.10008.5.1.4.1.1.88.59' || rootModality === 'KO') {
+    return { slices: [], duplicates: 0, companionKind: 'KOS' };
+  }
+  if (sopClassUid === '1.2.840.10008.5.1.4.1.1.481.3' || rootModality === 'RTSTRUCT') {
+    return { slices: [], duplicates: 0, companionKind: 'RTSTRUCT' };
+  }
+  if (sopClassUid === '1.2.840.10008.5.1.4.1.1.11.1' || rootModality === 'PR') {
+    return { slices: [], duplicates: 0, companionKind: 'GSPS' };
+  }
+  if (sopClassUid.startsWith('1.2.840.10008.5.1.4.1.1.88.') || rootModality === 'SR') {
+    return { slices: [], duplicates: 0, companionKind: 'SR' };
+  }
+  if (sopClassUid === '1.2.840.10008.5.1.4.1.1.104.1') {
+    const docEl = dataSet.elements.x00420011;
+    if (docEl && docEl.length > 0) {
+      const end = Math.min(byteArray.byteLength, docEl.dataOffset + docEl.length);
+      const pdfBytes = byteArray.slice(docEl.dataOffset, end);
+      const title = (dataSet.string('x00420010') || dataSet.string('x0008103e') || fileName).trim();
+      return {
+        slices: [],
+        duplicates: 0,
+        encapsulatedPdf: { fileName, pdfBytes, title }
+      };
+    }
+    throw new Error('DICOM Encapsulated PDF sin contenido (0042,0011)');
+  }
+
   const pixelEl = dataSet.elements.x7fe00010;
   if (!pixelEl) {
     throw new Error('Sin Pixel Data (7FE0,0010)');
@@ -451,12 +542,7 @@ async function parseSingleDicomBuffer(
   }
 
   const samplesPerPixel = dataSet.uint16('x00280002') ?? 1;
-  if (samplesPerPixel !== 1) {
-    throw new Error(
-      `Imágenes color (SamplesPerPixel=${samplesPerPixel}) no soportadas en reconstrucción cuantitativa`
-    );
-  }
-
+  const planarConfig = dataSet.uint16('x00280006') ?? 0;
   const transferSyntax = (dataSet.string('x00020010') || '1.2.840.10008.1.2.1').trim();
   const isBigEndian = transferSyntax === '1.2.840.10008.1.2.2';
   const bitsAllocated = dataSet.uint16('x00280100') ?? 16;
@@ -465,6 +551,16 @@ async function parseSingleDicomBuffer(
   const pixelRepresentation = dataSet.uint16('x00280103') ?? 0;
   const photometric = (dataSet.string('x00280004') || 'MONOCHROME2').trim().toUpperCase();
   const isMonochrome1 = photometric === 'MONOCHROME1';
+
+  if (samplesPerPixel !== 1 && !(samplesPerPixel === 3 && bitsAllocated === 8)) {
+    throw new Error(
+      `Formato de píxel color no soportado (SamplesPerPixel=${samplesPerPixel}, Bits=${bitsAllocated})`
+    );
+  }
+  if (samplesPerPixel === 3) {
+    const colorNote = 'Imágenes color RGB (Secondary Capture) convertidas a luminancia para visualización 2D/3D.';
+    if (!warnings.includes(colorNote)) warnings.push(colorNote);
+  }
 
   // Optional PixelPaddingValue (0028,0120)
   let paddingValue: number | null = null;
@@ -476,12 +572,12 @@ async function parseSingleDicomBuffer(
         : (dataSet.uint16('x00280120') ?? null);
   }
 
-  const baseSlope = parseFirstFloat(dataSet.string('x00281053')) ?? 1;
-  const baseIntercept = parseFirstFloat(dataSet.string('x00281052')) ?? 0;
+  const baseSlope = samplesPerPixel === 3 ? 1 : (parseFirstFloat(dataSet.string('x00281053')) ?? 1);
+  const baseIntercept = samplesPerPixel === 3 ? 0 : (parseFirstFloat(dataSet.string('x00281052')) ?? 0);
   const numFrames = Math.max(1, dataSet.intString('x00280008') ?? 1);
 
   const pixelCount = rows * cols;
-  const bpp = bitsAllocated > 8 ? 2 : 1;
+  const bpp = samplesPerPixel === 3 ? 3 : bitsAllocated > 8 ? 2 : 1;
   const frameBytes = pixelCount * bpp;
 
   const baseSopUid = (dataSet.string('x00080018') || '').trim();
@@ -624,18 +720,29 @@ async function parseSingleDicomBuffer(
       const effBitsStored = decodedBitsAllocated === 8 ? Math.min(8, bitsStored) : bitsStored;
       const effHighBit = decodedBitsAllocated === 8 ? Math.min(7, highBit) : highBit;
 
-      const data = samplesToFloat32(
-        rawBytes,
-        pixelCount,
-        decodedBitsAllocated,
-        effBitsStored,
-        effHighBit,
-        pixelRepresentation,
-        slope,
-        intercept,
-        decodedIsBigEndian,
-        paddingValue
-      );
+      const windowWidthEffectiveEnc = windowWidth ?? (samplesPerPixel === 3 ? 255 : null);
+      const windowCenterEffectiveEnc = windowCenter ?? (samplesPerPixel === 3 ? 128 : null);
+
+      const data =
+        samplesPerPixel === 3 && rawBytes.byteLength >= pixelCount * 3
+          ? samples3ColorToFloat32(
+              rawBytes,
+              pixelCount,
+              transferSyntax === '1.2.840.10008.1.2.5' ? 1 : planarConfig,
+              photometric
+            )
+          : samplesToFloat32(
+              rawBytes,
+              pixelCount,
+              decodedBitsAllocated,
+              effBitsStored,
+              effHighBit,
+              pixelRepresentation,
+              slope,
+              intercept,
+              decodedIsBigEndian,
+              paddingValue
+            );
 
       if (frameSopUid) seenSopUids.add(frameSopUid);
 
@@ -652,8 +759,8 @@ async function parseSingleDicomBuffer(
         spacingBetween,
         gantryTiltDeg,
         patientPosition,
-        windowCenter,
-        windowWidth,
+        windowCenter: windowCenterEffectiveEnc,
+        windowWidth: windowWidthEffectiveEnc,
         rescaleSlope: slope,
         rescaleIntercept: intercept,
         isMonochrome1,
@@ -698,20 +805,26 @@ async function parseSingleDicomBuffer(
       const intercept = ov.intercept ?? baseIntercept;
       const ps = ov.pixelSpacing ?? effectiveBasePS;
 
+      const windowWidthEffective = windowWidth ?? (samplesPerPixel === 3 ? 255 : null);
+      const windowCenterEffective = windowCenter ?? (samplesPerPixel === 3 ? 128 : null);
+
       const start = pixelEl.dataOffset + f * frameBytes;
       const frameView = byteArray.subarray(start, start + frameBytes);
-      const data = samplesToFloat32(
-        frameView,
-        pixelCount,
-        bitsAllocated,
-        bitsStored,
-        highBit,
-        pixelRepresentation,
-        slope,
-        intercept,
-        isBigEndian,
-        paddingValue
-      );
+      const data =
+        samplesPerPixel === 3
+          ? samples3ColorToFloat32(frameView, pixelCount, planarConfig, photometric)
+          : samplesToFloat32(
+              frameView,
+              pixelCount,
+              bitsAllocated,
+              bitsStored,
+              highBit,
+              pixelRepresentation,
+              slope,
+              intercept,
+              isBigEndian,
+              paddingValue
+            );
 
       if (frameSopUid) seenSopUids.add(frameSopUid);
 
@@ -745,8 +858,8 @@ async function parseSingleDicomBuffer(
         spacingBetween,
         gantryTiltDeg,
         patientPosition,
-        windowCenter,
-        windowWidth,
+        windowCenter: windowCenterEffective,
+        windowWidth: windowWidthEffective,
         rescaleSlope: slope,
         rescaleIntercept: intercept,
         isMonochrome1,
@@ -1095,6 +1208,8 @@ export async function ingestDicomFiles(
   const seriesDupCounts = new Map<string, number>();
   const collectedTagSeries = new Set<string>();
   const seenSopUids = new Set<string>();
+  const companions: DetectedCompanionFile[] = [];
+  const encapsulatedPdfs: DetectedEncapsulatedPdf[] = [];
   let totalFilesProcessed = 0;
   let totalDuplicates = 0;
   let previewEmitted = false;
@@ -1119,13 +1234,36 @@ export async function ingestDicomFiles(
     totalFilesProcessed++;
     options?.onFileStatus?.({ id: itemId, fileName: name, sizeBytes, status: 'parsing' });
     try {
-      const { slices, duplicates } = await parseSingleDicomBuffer(
+      const outcome = await parseSingleDicomBuffer(
         buffer,
         collectedTagSeries,
         seenSopUids,
         warnings,
         name
       );
+      if (outcome.companionKind) {
+        companions.push({ fileName: name, buffer, kind: outcome.companionKind });
+        options?.onFileStatus?.({
+          id: itemId,
+          fileName: name,
+          sizeBytes,
+          status: 'done',
+          message: `Objeto ${outcome.companionKind}`
+        });
+        return;
+      }
+      if (outcome.encapsulatedPdf) {
+        encapsulatedPdfs.push(outcome.encapsulatedPdf);
+        options?.onFileStatus?.({
+          id: itemId,
+          fileName: name,
+          sizeBytes,
+          status: 'done',
+          message: 'PDF Encapsulado'
+        });
+        return;
+      }
+      const { slices, duplicates } = outcome;
       totalDuplicates += duplicates;
       for (const frame of slices) {
         const list = seriesMap.get(frame.seriesUid);
@@ -1268,6 +1406,8 @@ export async function ingestDicomFiles(
     dicomDirMatched,
     dicomDirMissing,
     parseMs,
-    reconstructMs
+    reconstructMs,
+    companions,
+    encapsulatedPdfs
   };
 }

@@ -1,9 +1,11 @@
 import type {
   AngleMeasurement,
+  CobbAngleMeasurement,
   ComparisonDeltaEntry,
   HuProbe,
   LengthMeasurement,
   Measurement3D,
+  RecistMeasurement,
   RoiMeasurement,
   SegmentItem,
   StructuredReportDraft,
@@ -193,6 +195,8 @@ export function insertMeasurementsDeduplicated(
   data: {
     lengths: LengthMeasurement[];
     angles: AngleMeasurement[];
+    cobbAngles?: CobbAngleMeasurement[];
+    recistMeasures?: RecistMeasurement[];
     rois: RoiMeasurement[];
     probes: HuProbe[];
     segments: SegmentItem[];
@@ -217,6 +221,18 @@ export function insertMeasurementsDeduplicated(
   });
   data.angles.forEach((a, i) => {
     push(`ang:${a.id}:${a.deg.toFixed(1)}`, `- Ángulo A${i + 1} (${a.view} #${a.slice + 1}): ${a.deg.toFixed(1)}°`);
+  });
+  data.cobbAngles?.forEach((c, i) => {
+    push(
+      `cobb:${c.id}:${c.deg.toFixed(1)}`,
+      `- Ángulo de Cobb C${i + 1} (${c.view} #${c.slice + 1}): ${c.deg.toFixed(1)}°${c.label ? ` [${c.label}]` : ''}`
+    );
+  });
+  data.recistMeasures?.forEach((r, i) => {
+    push(
+      `recist:${r.id}:${r.longMm.toFixed(1)}:${r.shortMm.toFixed(1)}`,
+      `- RECIST R${i + 1} (${r.view} #${r.slice + 1}): ${r.longMm.toFixed(1)} × ${r.shortMm.toFixed(1)} mm${r.label ? ` [${r.label}]` : ''}`
+    );
   });
   data.rois.forEach((r, i) => {
     push(

@@ -118,6 +118,8 @@ interface Viewport2DProps {
   onAddCobb?: (c: Omit<CobbAngleMeasurement, 'id'>) => void;
   onAddRecist?: (r: Omit<RecistMeasurement, 'id'>) => void;
   onAddShutter?: (s: Omit<ShutterBox, 'id'>) => void;
+  onDeleteShutter?: (id: number) => void;
+  onMagnifierZoomChange?: (zoom: number) => void;
   onCalibrateLine?: (measuredMm: number, realMm: number) => void;
   onResetCalibration?: () => void;
   onToggleKeyImage?: (plane: Plane2D, slice: number) => void;
@@ -217,6 +219,8 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   onAddCobb,
   onAddRecist,
   onAddShutter,
+  onDeleteShutter,
+  onMagnifierZoomChange,
   onCalibrateLine,
   onResetCalibration,
   onToggleKeyImage
@@ -261,6 +265,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const [annotationText, setAnnotationText] = useState('');
   const [calibDraft, setCalibDraft] = useState<PendingCalibrationDraft | null>(null);
   const [calibMmInput, setCalibMmInput] = useState('');
+  const [toolStepCount, setToolStepCount] = useState<number>(0);
 
   const gestureRef = useRef<{
     tool: ToolMode;
@@ -291,7 +296,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const posRef = useRef(pos);
   posRef.current = pos;
 
-  useEffect(() => {
+  const resetPendingTools = useCallback(() => {
     pendingMeasureRef.current = null;
     pendingAngleRef.current = [];
     pendingRoiRef.current = null;
@@ -303,7 +308,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
     pendingCalibRef.current = null;
     setAnnotationDraft(null);
     setCalibDraft(null);
-  }, [tool, roiShape, volume.id]);
+    setToolStepCount(0);
+  }, []);
+
+  useEffect(() => {
+    resetPendingTools();
+  }, [tool, roiShape, volume.id, currentSliceIdx, resetPendingTools]);
 
   // Escape cancels in-progress measurement/polygon/annotation
   useEffect(() => {
@@ -320,6 +330,7 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
         pendingCalibRef.current = null;
         setAnnotationDraft(null);
         setCalibDraft(null);
+        setToolStepCount(0);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1119,8 +1130,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       const srcImg = imgCanvasRef.current;
       const srcW = (lensR * 2 * dpr) / mag;
       const srcH = (lensR * 2 * dpr) / mag;
-      const sx = sp.x * dpr - srcW / 2;
-      const sy = sp.y * dpr - srcH / 2;
+      const srcX0 = sp.x * dpr - srcW / 2;
+      const srcY0 = sp.y * dpr - srcH / 2;
+      const clampX0 = Math.max(0, srcX0);
+      const clampY0 = Math.max(0, srcY0);
+      const clampX1 = Math.min(srcImg.width, srcX0 + srcW);
+      const clampY1 = Math.min(srcImg.height, srcY0 + srcH);
 
       ctx.save();
       ctx.beginPath();
@@ -1129,7 +1144,23 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       ctx.fill();
       ctx.clip();
       ctx.imageSmoothingEnabled = interpolation === 'linear';
-      ctx.drawImage(srcImg, sx, sy, srcW, srcH, sp.x - lensR, sp.y - lensR, lensR * 2, lensR * 2);
+      if (clampX1 > clampX0 && clampY1 > clampY0) {
+        const dx0 = sp.x - lensR + ((clampX0 - srcX0) / srcW) * (lensR * 2);
+        const dy0 = sp.y - lensR + ((clampY0 - srcY0) / srcH) * (lensR * 2);
+        const dw = ((clampX1 - clampX0) / srcW) * (lensR * 2);
+        const dh = ((clampY1 - clampY0) / srcH) * (lensR * 2);
+        ctx.drawImage(
+          srcImg,
+          clampX0,
+          clampY0,
+          clampX1 - clampX0,
+          clampY1 - clampY0,
+          dx0,
+          dy0,
+          dw,
+          dh
+        );
+      }
 
       // Precision center reticle
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
@@ -1821,6 +1852,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           deg
         });
         pendingCobbRef.current = [];
+        setToolStepCount(0);
+      } else {
+        setToolStepCount(pts.length);
       }
       drawOverlay();
     } else if (activeTool === 'recist') {
@@ -1846,6 +1880,9 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
           });
         }
         pendingRecistRef.current = [];
+        setToolStepCount(0);
+      } else {
+        setToolStepCount(pts.length);
       }
       drawOverlay();
     } else if (activeTool === 'shutter') {
@@ -1856,10 +1893,12 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
       const v = Math.max(0, Math.min(dims.h - 1, img.v));
       if (!pendingCalibRef.current) {
         pendingCalibRef.current = { u, v };
+        setToolStepCount(1);
         drawOverlay();
       } else {
         const p = pendingCalibRef.current;
         pendingCalibRef.current = null;
+        setToolStepCount(0);
         const measuredMm = Math.hypot((u - p.u) * dims.su, (v - p.v) * dims.sv);
         if (measuredMm > 0.2) {
           setCalibMmInput(measuredMm.toFixed(1));
@@ -2079,6 +2118,11 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
   const handleWheel = (ev: React.WheelEvent<HTMLDivElement>) => {
     ev.preventDefault();
     onActivate(plane);
+    if (tool === 'magnifier' && ev.shiftKey && onMagnifierZoomChange) {
+      const next = Math.max(1.5, Math.min(5, Math.round((magnifierZoom + (ev.deltaY < 0 ? 0.5 : -0.5)) * 2) / 2));
+      onMagnifierZoomChange(next);
+      return;
+    }
     if (ev.ctrlKey || ev.metaKey) {
       const factor = ev.deltaY < 0 ? 1.12 : 0.89;
       onTransformChange(plane, {
@@ -2134,6 +2178,25 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             Cal.×
           </button>
         )}
+        {(() => {
+          const activeShuttersHere = shutterBoxes.filter(
+            (sb) => sb.view === plane && (sb.applyAllSlices || sb.slice === currentSliceIdx)
+          );
+          if (activeShuttersHere.length === 0) return null;
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteShutter?.(activeShuttersHere[activeShuttersHere.length - 1].id);
+              }}
+              title="Hay texto PHI oculto en esta vista — clic para quitar el último rectángulo"
+              className="px-1 py-0.2 rounded bg-rose-100 text-rose-800 border border-rose-300 font-mono text-[10px] font-semibold hover:bg-rose-200 transition-colors"
+            >
+              PHI ({activeShuttersHere.length}) ×
+            </button>
+          );
+        })()}
         <span className="font-mono text-[13px] text-[#6A6E78] ml-auto truncate">
           {currentSliceIdx + 1}/{dims.maxSlice + 1} · {slicePosMm.toFixed(1)} mm{projTag}
         </span>
@@ -2383,6 +2446,52 @@ const Viewport2DInner: React.FC<Viewport2DProps> = ({
             </div>
           </>
         )}
+        {isActive &&
+          (tool === 'cobb' ||
+            tool === 'recist' ||
+            tool === 'calibrate' ||
+            tool === 'shutter' ||
+            tool === 'magnifier') && (
+            <div className="absolute top-7 left-1/2 -translate-x-1/2 flex items-center gap-2 px-2.5 py-0.5 rounded bg-black/80 border border-white/20 font-mono text-[11px] text-[#FDE68A] whitespace-nowrap shadow">
+              <span className="pointer-events-none">
+                {tool === 'cobb' &&
+                  (toolStepCount === 0
+                    ? 'Cobb (1/4): clic inicio línea 1'
+                    : toolStepCount === 1
+                      ? 'Cobb (2/4): clic fin línea 1'
+                      : toolStepCount === 2
+                        ? 'Cobb (3/4): clic inicio línea 2'
+                        : 'Cobb (4/4): clic fin línea 2')}
+                {tool === 'recist' &&
+                  (toolStepCount === 0
+                    ? 'RECIST (1/3): inicio eje largo'
+                    : toolStepCount === 1
+                      ? 'RECIST (2/3): fin eje largo'
+                      : 'RECIST (3/3): ancho perpendicular')}
+                {tool === 'calibrate' &&
+                  (toolStepCount === 0
+                    ? 'Calibrar (1/2): inicio distancia conocida'
+                    : 'Calibrar (2/2): fin distancia conocida')}
+                {tool === 'shutter' && 'Ocultar PHI: arrastra sobre texto quemado'}
+                {tool === 'magnifier' &&
+                  `Lupa ${magnifierZoom}×: mueve el ratón · Shift+rueda zoom`}
+              </span>
+              {toolStepCount > 0 && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    resetPendingTools();
+                    drawOverlay();
+                  }}
+                  className="px-1.5 py-0.2 rounded bg-white/15 hover:bg-white/25 text-white text-[10px]"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          )}
       </div>
     </section>
   );

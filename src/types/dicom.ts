@@ -862,6 +862,7 @@ export interface KeyImageItem {
   ww: number;
   wl: number;
   note: string;
+  thumbnailDataUrl?: string;
   createdAt: string;
 }
 

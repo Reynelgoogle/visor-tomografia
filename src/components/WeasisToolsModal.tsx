@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Archive,
+  Check,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
   FileText,
   Film,
+  Image as ImageIcon,
   Layers,
   Pause,
   Play,
@@ -82,7 +86,15 @@ interface WeasisToolsModalProps {
   onToggleRtRoiVisible: (roiId: string) => void;
   onRasterizeRtRoi: (roi: ImportedRtRoi) => void;
   onClearSrDocs: () => void;
-  /* 4D Multiphase */
+  /* 4D Multiphase (lifted to App so playback continues after closing modal) */
+  cine4DPlaying: boolean;
+  cine4DFps: number;
+  cine4DPhaseUids: string[];
+  cine4DPhaseIdx: number;
+  onCine4DPlayingChange: (next: boolean) => void;
+  onCine4DFpsChange: (next: number) => void;
+  onCine4DPhaseUidsChange: (next: string[]) => void;
+  onCine4DPhaseIdxChange: (next: number) => void;
   onSelectSeriesSync: (seriesUid: string, normZ: number) => void;
   /* PET SUV */
   petSuvParams: PetSuvParams;
@@ -98,6 +110,9 @@ interface WeasisToolsModalProps {
   shutterBoxes: ShutterBox[];
   onDeleteShutter: (id: number) => void;
   onImportXmlBundle: (bundle: ReturnType<typeof importAnnotationsFromXml>) => void;
+  onOpenDicomFiles?: (files: File[]) => void;
+  onAttachKeyImagesToReport?: () => void;
+  onOpenExportModal?: () => void;
   onAudit?: (action: string, detail: string) => void;
 }
 
@@ -110,6 +125,19 @@ function triggerDownload(blob: Blob, fileName: string) {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function flattenSrNodesText(nodes: ImportedSrNode[], depth = 0): string[] {
+  const lines: string[] = [];
+  const indent = '  '.repeat(depth);
+  for (const n of nodes) {
+    const val = n.value ? `: ${n.value}${n.unit ? ` ${n.unit}` : ''}` : '';
+    lines.push(`${indent}- ${n.conceptName || n.valueType}${val}`);
+    if (n.children.length > 0) {
+      lines.push(...flattenSrNodesText(n.children, depth + 1));
+    }
+  }
+  return lines;
 }
 
 const SrTreeNodeView: React.FC<{ node: ImportedSrNode; depth?: number }> = ({ node, depth = 0 }) => (
@@ -162,6 +190,14 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
   onToggleRtRoiVisible,
   onRasterizeRtRoi,
   onClearSrDocs,
+  cine4DPlaying,
+  cine4DFps,
+  cine4DPhaseUids,
+  cine4DPhaseIdx,
+  onCine4DPlayingChange,
+  onCine4DFpsChange,
+  onCine4DPhaseUidsChange,
+  onCine4DPhaseIdxChange,
   onSelectSeriesSync,
   petSuvParams,
   onPetSuvParamsChange,
@@ -175,22 +211,23 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
   shutterBoxes,
   onDeleteShutter,
   onImportXmlBundle,
+  onOpenDicomFiles,
+  onAttachKeyImagesToReport,
+  onOpenExportModal,
   onAudit
 }) => {
   const [tab, setTab] = useState<WeasisModalTab>(initialTab);
+  const [quantSubTab, setQuantSubTab] = useState<'cine4d' | 'petsuv'>('cine4d');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedSrId, setCopiedSrId] = useState<string | null>(null);
 
   // KOS state
   const [kosNote, setKosNote] = useState('');
   const [kosTitle, setKosTitle] = useState('Selección de imágenes clave');
 
-  // 4D Multiphase state
+  // 4D Multiphase list (detected series)
   const multiphaseSeries = useMemo(() => detectMultiphaseSeries(loadedSeries), [loadedSeries]);
-  const [selectedPhaseUids, setSelectedPhaseUids] = useState<string[]>([]);
-  const [playing4D, setPlaying4D] = useState(false);
-  const [fps4D, setFps4D] = useState(2);
-  const [phaseIdx, setPhaseIdx] = useState(0);
 
   // ZIP + DICOMDIR state
   const [zipScope, setZipScope] = useState<'active' | 'all'>('all');
@@ -207,40 +244,52 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
   const [dicPatientId, setDicPatientId] = useState('');
   const [dicStudyDesc, setDicStudyDesc] = useState('Documento / Imagen Externa');
   const [dicDocTitle, setDicDocTitle] = useState('Informe clínico');
+  const [dicAutoOpen, setDicAutoOpen] = useState(true);
+  const [lastDicomized, setLastDicomized] = useState<{
+    fileName: string;
+    dcmBlob: Blob;
+    pdfUrl?: string;
+    kind: 'image' | 'pdf';
+    summary: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (lastDicomized?.pdfUrl) URL.revokeObjectURL(lastDicomized.pdfUrl);
+    };
+  }, [lastDicomized]);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
+      if (initialTab === 'petsuv' || (initialTab === 'cine4d' && volume.meta.modality === 'PT')) {
+        setQuantSubTab('petsuv');
+      } else if (initialTab === 'cine4d') {
+        setQuantSubTab('cine4d');
+      } else if (volume.meta.modality === 'PT' && multiphaseSeries.length < 2) {
+        setQuantSubTab('petsuv');
+      }
       setStatusMsg(null);
       setErrorMsg(null);
       setZipAnon(anonymize);
       setDicPatient(hasStudy && !anonymize ? volume.meta.patient : 'ANONIMO');
       setDicPatientId(hasStudy && !anonymize ? volume.meta.patientId : 'ANON-001');
-      if (multiphaseSeries.length >= 2) {
-        setSelectedPhaseUids(multiphaseSeries.map((s) => s.seriesUid));
-      } else {
-        setSelectedPhaseUids([]);
-        setPlaying4D(false);
+      if (multiphaseSeries.length >= 2 && cine4DPhaseUids.length < 2) {
+        onCine4DPhaseUidsChange(multiphaseSeries.map((s) => s.seriesUid));
       }
-    } else {
-      setPlaying4D(false);
     }
-  }, [open, initialTab, anonymize, hasStudy, volume.meta.patient, volume.meta.patientId, multiphaseSeries]);
-
-  // 4D Multiphase playback timer
-  useEffect(() => {
-    if (!playing4D || selectedPhaseUids.length < 2) return;
-    const ms = Math.max(120, Math.round(1000 / Math.max(0.5, fps4D)));
-    const id = window.setInterval(() => {
-      setPhaseIdx((prev) => {
-        const next = (prev + 1) % selectedPhaseUids.length;
-        const normZ = volume.nz > 1 ? pos.z / (volume.nz - 1) : 0;
-        onSelectSeriesSync(selectedPhaseUids[next], normZ);
-        return next;
-      });
-    }, ms);
-    return () => window.clearInterval(id);
-  }, [playing4D, fps4D, selectedPhaseUids, volume.nz, pos.z, onSelectSeriesSync]);
+  }, [
+    open,
+    initialTab,
+    anonymize,
+    hasStudy,
+    volume.meta.patient,
+    volume.meta.patientId,
+    volume.meta.modality,
+    multiphaseSeries,
+    cine4DPhaseUids.length,
+    onCine4DPhaseUidsChange
+  ]);
 
   if (!open) return null;
 
@@ -287,11 +336,8 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
     if (!files || files.length === 0) return;
     setErrorMsg(null);
     setStatusMsg(null);
-    if (!hasStudy) {
-      setErrorMsg('Carga primero un estudio DICOM base para asociar SEG, RTSTRUCT, GSPS o KOS.');
-      return;
-    }
     const summary: string[] = [];
+    const errors: string[] = [];
     let segOffset = nextSegmentId;
     for (const file of Array.from(files)) {
       try {
@@ -302,21 +348,36 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
           startSegmentId: segOffset
         });
         if (res.kind === 'UNKNOWN') {
-          summary.push(`${file.name}: no reconocido (${res.modality || res.sopClassUid || 'sin SOP'})`);
+          errors.push(`${file.name}: no reconocido (${res.modality || res.sopClassUid || 'sin SOP'})`);
+          continue;
+        }
+        if (!hasStudy && res.kind !== 'SR') {
+          errors.push(
+            `${file.name} (${res.kind}): carga primero un estudio DICOM base (CT/MR/PET) para superponerlo.`
+          );
           continue;
         }
         if (res.kind === 'SEG') segOffset += res.data.segments.length;
         onCompanionImported(res, file.name);
-        if (res.kind === 'SEG') summary.push(`${file.name}: SEG (${res.data.segments.length} seg.)`);
+        if (res.kind === 'SEG') {
+          summary.push(
+            `${file.name}: SEG (${res.data.segments.length} seg., ${res.data.totalVoxels.toLocaleString()} vóx.)`
+          );
+        }
         if (res.kind === 'SR') summary.push(`${file.name}: SR (${res.data.title})`);
         if (res.kind === 'RTSTRUCT') summary.push(`${file.name}: RTSTRUCT (${res.data.length} ROIs)`);
-        if (res.kind === 'GSPS') summary.push(`${file.name}: GSPS (${res.data.contentLabel})`);
+        if (res.kind === 'GSPS') {
+          summary.push(
+            `${file.name}: GSPS (${res.data.contentLabel}, ${res.data.lengths.length} med., ${res.data.texts.length} txt.)`
+          );
+        }
         if (res.kind === 'KOS') summary.push(`${file.name}: KOS (${res.data.length} imágenes clave)`);
       } catch (err) {
-        summary.push(`${file.name}: error (${err instanceof Error ? err.message : 'parseo'})`);
+        errors.push(`${file.name}: error (${err instanceof Error ? err.message : 'parseo'})`);
       }
     }
-    setStatusMsg(summary.join(' · '));
+    if (summary.length > 0) setStatusMsg(summary.join(' · '));
+    if (errors.length > 0) setErrorMsg(errors.join(' · '));
   };
 
   const handleExportZip = async () => {
@@ -400,11 +461,26 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
           documentTitle: dicDocTitle.trim() || file.name,
           studyUid: hasStudy ? volume.meta.studyInstanceUid : undefined
         });
-        triggerDownload(
-          new Blob([out.bytes.buffer as ArrayBuffer], { type: 'application/dicom' }),
-          `${file.name.replace(/\.pdf$/i, '')}_encapsulated.dcm`
+        const copyDcm = new Uint8Array(out.bytes.byteLength);
+        copyDcm.set(out.bytes);
+        const dcmBlob = new Blob([copyDcm.buffer], { type: 'application/dicom' });
+        const copyPdf = new Uint8Array(pdfBytes.byteLength);
+        copyPdf.set(pdfBytes);
+        const pdfUrl = URL.createObjectURL(new Blob([copyPdf.buffer], { type: 'application/pdf' }));
+        const outName = `${file.name.replace(/\.pdf$/i, '')}_encapsulated.dcm`;
+        setLastDicomized({
+          fileName: outName,
+          dcmBlob,
+          pdfUrl,
+          kind: 'pdf',
+          summary: `${file.name} encapsulado en DICOM (${(out.bytes.byteLength / 1024).toFixed(1)} KB)`
+        });
+        if (!dicAutoOpen) {
+          triggerDownload(dcmBlob, outName);
+        }
+        setStatusMsg(
+          `PDF encapsulado en DICOM válido (${(out.bytes.byteLength / 1024).toFixed(1)} KB). Previsualízalo abajo o descárgalo.`
         );
-        setStatusMsg(`PDF encapsulado en DICOM válido (${(out.bytes.byteLength / 1024).toFixed(1)} KB).`);
         onAudit?.('DICOMIZE_PDF', file.name);
         return;
       }
@@ -428,14 +504,26 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
           studyDesc: dicStudyDesc.trim() || 'Imagen Externa',
           seriesDesc: dicDocTitle.trim() || file.name
         });
-        triggerDownload(
-          new Blob([bytes.buffer as ArrayBuffer], { type: 'application/dicom' }),
-          `${file.name.replace(/\.[^.]+$/, '')}_SC.dcm`
-        );
-        setStatusMsg(
-          `Imagen ${imgData.width}×${imgData.height} convertida a DICOM Secondary Capture.`
-        );
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const dcmBlob = new Blob([copy.buffer], { type: 'application/dicom' });
+        const outName = `${file.name.replace(/\.[^.]+$/, '')}_SC.dcm`;
+        setLastDicomized({
+          fileName: outName,
+          dcmBlob,
+          kind: 'image',
+          summary: `Imagen ${imgData.width}×${imgData.height} convertida a DICOM Secondary Capture`
+        });
         onAudit?.('DICOMIZE_IMAGE', `${file.name} (${imgData.width}x${imgData.height})`);
+
+        if (dicAutoOpen && onOpenDicomFiles) {
+          const dcmFile = new File([copy.buffer], outName, { type: 'application/dicom' });
+          onOpenDicomFiles([dcmFile]);
+          onClose();
+          return;
+        }
+        triggerDownload(dcmBlob, outName);
+        setStatusMsg(`Imagen ${imgData.width}×${imgData.height} convertida y descargada (${outName}).`);
         return;
       }
 
@@ -480,18 +568,62 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
     }
   };
 
-  const tabs: Array<{ id: WeasisModalTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'kos', label: 'Imágenes clave', icon: <Star className="w-3.5 h-3.5" />, badge: keyImages.length || undefined },
+  const handleCopySrText = async (doc: ImportedSrDocument) => {
+    const lines = [
+      `${doc.title} (${anonymize ? 'ANONIMO' : doc.patientName})`,
+      ...flattenSrNodesText(doc.nodes)
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(lines);
+      setCopiedSrId(doc.id);
+      setStatusMsg('Contenido del informe SR copiado al portapapeles.');
+      window.setTimeout(() => setCopiedSrId((cur) => (cur === doc.id ? null : cur)), 2000);
+    } catch {
+      setErrorMsg('No se pudo acceder al portapapeles.');
+    }
+  };
+
+  const isQuantTab = tab === 'cine4d' || tab === 'petsuv';
+  const navTabs: Array<{
+    id: WeasisModalTab;
+    active: boolean;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    {
+      id: 'kos',
+      active: tab === 'kos',
+      label: 'Imágenes clave',
+      icon: <Star className="w-3.5 h-3.5" />,
+      badge: keyImages.length || undefined
+    },
+    {
+      id: 'dicomizer',
+      active: tab === 'dicomizer',
+      label: 'Dicomizer / XML',
+      icon: <FilePlus2 className="w-3.5 h-3.5" />
+    },
     {
       id: 'companions',
-      label: 'SEG/SR/RT/GSPS',
+      active: tab === 'companions',
+      label: 'SEG · SR · RT · GSPS',
       icon: <Layers className="w-3.5 h-3.5" />,
       badge: importedSrDocs.length + importedRtRois.length || undefined
     },
-    { id: 'cine4d', label: '4D Multifase', icon: <Film className="w-3.5 h-3.5" />, badge: multiphaseSeries.length >= 2 ? multiphaseSeries.length : undefined },
-    { id: 'petsuv', label: 'PET SUV', icon: <Activity className="w-3.5 h-3.5" /> },
-    { id: 'zip', label: 'ZIP + DICOMDIR', icon: <Archive className="w-3.5 h-3.5" /> },
-    { id: 'dicomizer', label: 'Dicomizer / XML', icon: <FilePlus2 className="w-3.5 h-3.5" /> }
+    {
+      id: 'zip',
+      active: tab === 'zip',
+      label: 'ZIP + DICOMDIR',
+      icon: <Archive className="w-3.5 h-3.5" />
+    },
+    {
+      id: 'cine4d',
+      active: isQuantTab,
+      label: 'Cine 4D y PET SUV',
+      icon: volume.meta.modality === 'PT' ? <Activity className="w-3.5 h-3.5" /> : <Film className="w-3.5 h-3.5" />,
+      badge: multiphaseSeries.length >= 2 ? multiphaseSeries.length : undefined
+    }
   ];
 
   return (
@@ -500,17 +632,17 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[86vh] flex flex-col rounded-xl border border-[#C8C2B4] bg-[#FBFAF6] text-[#191C24] shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl border border-[#C8C2B4] bg-[#FBFAF6] text-[#191C24] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#F6F3EC] border-b border-[#DEDAD0]">
           <div>
             <h2 className="text-[15px] font-bold text-[#191C24]">
-              Herramientas DICOM Avanzadas
+              Utilidades DICOM Avanzadas
             </h2>
             <p className="text-[12px] text-[#6A6E78]">
-              KOS, lectores SEG/SR/RTSTRUCT/GSPS, cine 4D, cálculo PET SUVbw, ZIP + DICOMDIR y Dicomizer · Códecs J2K/JLS:{' '}
+              Marcadores para informe PDF, conversión a DICOM, objetos SEG/SR/RT/GSPS, paquete DICOMDIR y cuantificación · Códecs J2K/JLS:{' '}
               <span className="font-mono text-[#24406F] font-semibold">
                 {codecStatus.openjpegRegistered && codecStatus.charlsRegistered ? 'activos' : 'inactivos'}
               </span>
@@ -526,9 +658,9 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
           </button>
         </div>
 
-        {/* Tabs */}
+        {/* 5 Crisp Tabs */}
         <div className="flex items-center gap-1 px-3 py-2 bg-[#F1F0EA] border-b border-[#DEDAD0] overflow-x-auto">
-          {tabs.map((t) => (
+          {navTabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -538,7 +670,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
                 setErrorMsg(null);
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[12.5px] font-medium whitespace-nowrap border transition-colors ${
-                tab === t.id
+                t.active
                   ? 'bg-[#24406F] text-[#FBFAF6] border-[#24406F]'
                   : 'bg-[#FBFAF6] text-[#3A3D45] border-[#DEDAD0] hover:border-[#24406F]/50'
               }`}
@@ -548,7 +680,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
               {t.badge !== undefined && (
                 <span
                   className={`px-1 rounded text-[10px] font-mono font-bold ${
-                    tab === t.id ? 'bg-white/20 text-white' : 'bg-[#EFECE3] text-[#24406F]'
+                    t.active ? 'bg-white/20 text-white' : 'bg-[#EFECE3] text-[#24406F]'
                   }`}
                 >
                   {t.badge}
@@ -559,8 +691,23 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
         </div>
 
         {/* Feedback banners */}
-        {(statusMsg || errorMsg) && (
+        {!hasStudy && tab !== 'dicomizer' && tab !== 'companions' && (
           <div className="px-4 pt-3">
+            <div className="px-3 py-2 rounded-md bg-[#EEF2F7] border border-[#24406F]/25 text-[#24406F] text-[12px]">
+              Carga primero un estudio DICOM (CT/MR/PET) para usar esta pestaña, o usa{' '}
+              <button
+                type="button"
+                onClick={() => setTab('dicomizer')}
+                className="font-semibold underline"
+              >
+                Dicomizer / XML
+              </button>{' '}
+              para abrir imágenes PNG/JPEG o PDF directamente.
+            </div>
+          </div>
+        )}
+        {(statusMsg || errorMsg) && (
+          <div className="px-4 pt-3 space-y-1.5">
             {statusMsg && (
               <div className="px-3 py-2 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-900 text-[12.5px]">
                 {statusMsg}
@@ -576,18 +723,31 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* TAB 1: KEY IMAGES (KOS) */}
           {tab === 'kos' && (
             <div className="space-y-3">
               <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] space-y-2">
-                <div className="text-[13px] font-semibold text-[#191C24]">
-                  Marcar corte actual ({activePlane.toUpperCase()} #{currentSliceForPlane + 1} · WW {Math.round(ww)} / WL {Math.round(wl)})
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[13px] font-semibold text-[#191C24]">
+                    Marcar corte actual ({activePlane.toUpperCase()} #{currentSliceForPlane + 1} · WW {Math.round(ww)} / WL {Math.round(wl)})
+                  </div>
+                  {keyImages.length > 0 && onAttachKeyImagesToReport && (
+                    <button
+                      type="button"
+                      onClick={onAttachKeyImagesToReport}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-700 text-white text-[12px] font-semibold hover:bg-emerald-800"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Enviar {keyImages.length} al Informe PDF
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={kosNote}
                     onChange={(e) => setKosNote(e.target.value)}
-                    placeholder="Nota clínica opcional (ej. Nódulo lóbulo superior derecho)"
+                    placeholder="Hallazgo o nota clínica (ej. Nódulo LSD 8 mm)"
                     className="flex-1 min-w-[220px] px-2.5 py-1.5 rounded border border-[#D2CCBE] bg-[#FBFAF6] text-[13px]"
                   />
                   <button
@@ -600,7 +760,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium hover:bg-[#2E4F80] disabled:opacity-40"
                   >
                     <Star className="w-3.5 h-3.5" />
-                    Añadir / alternar
+                    Añadir imagen clave
                   </button>
                 </div>
               </div>
@@ -611,7 +771,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
                   value={kosTitle}
                   onChange={(e) => setKosTitle(e.target.value)}
                   className="px-2.5 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] text-[12.5px] w-72"
-                  placeholder="Título del documento KOS"
+                  placeholder="Título de selección DICOM KOS"
                 />
                 <button
                   type="button"
@@ -626,40 +786,60 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
 
               {keyImages.length === 0 ? (
                 <div className="p-6 text-center rounded-lg border border-dashed border-[#D2CCBE] text-[13px] text-[#6A6E78]">
-                  Aún no hay imágenes clave. Pulsa la estrella en la cabecera de cualquier plano 2D o añade el corte actual arriba.
+                  Aún no hay imágenes clave. Pulsa la estrella ★ en la cabecera de cualquier vista 2D (o añade el corte arriba) para marcar cortes diagnósticos y llevarlos al informe PDF.
                 </div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {keyImages.map((ki) => (
                     <div
                       key={ki.id}
-                      className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6]"
+                      className="flex gap-2.5 p-2 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] items-start"
                     >
                       <button
                         type="button"
                         onClick={() => onJumpKeyImage(ki)}
-                        className="px-2 py-0.5 rounded bg-[#24406F]/12 text-[#24406F] font-mono text-[11.5px] font-semibold hover:bg-[#24406F]/25"
+                        title="Clic para saltar a este corte con su WW/WL"
+                        className="w-20 h-20 rounded bg-black border border-[#D2CCBE] overflow-hidden shrink-0 flex items-center justify-center hover:ring-2 hover:ring-[#24406F]"
                       >
-                        {ki.view.slice(0, 2).toUpperCase()} #{ki.slice + 1}
+                        {ki.thumbnailDataUrl ? (
+                          <img
+                            src={ki.thumbnailDataUrl}
+                            alt={`${ki.view} #${ki.slice + 1}`}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <ImageIcon className="w-6 h-6 text-neutral-500" />
+                        )}
                       </button>
-                      <span className="font-mono text-[11px] text-[#6A6E78]">
-                        WW {Math.round(ki.ww)} / WL {Math.round(ki.wl)}
-                      </span>
-                      <input
-                        type="text"
-                        value={ki.note}
-                        onChange={(e) => onUpdateKeyImageNote(ki.id, e.target.value)}
-                        placeholder="Añadir nota…"
-                        className="flex-1 min-w-[160px] px-2 py-0.5 rounded border border-[#DEDAD0] bg-[#F6F3EC] text-[12.5px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => onDeleteKeyImage(ki.id)}
-                        className="p-1 text-[#6A6E78] hover:text-rose-700"
-                        title="Eliminar"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onJumpKeyImage(ki)}
+                            className="px-2 py-0.5 rounded bg-[#24406F]/12 text-[#24406F] font-mono text-[11px] font-semibold hover:bg-[#24406F]/25"
+                          >
+                            {ki.view.slice(0, 2).toUpperCase()} #{ki.slice + 1}
+                          </button>
+                          <span className="font-mono text-[10.5px] text-[#6A6E78]">
+                            W {Math.round(ki.ww)} / L {Math.round(ki.wl)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteKeyImage(ki.id)}
+                            className="p-1 text-[#6A6E78] hover:text-rose-700"
+                            title="Eliminar imagen clave"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={ki.note}
+                          onChange={(e) => onUpdateKeyImageNote(ki.id, e.target.value)}
+                          placeholder="Nota para el informe…"
+                          className="w-full px-2 py-1 rounded border border-[#DEDAD0] bg-[#F6F3EC] text-[12px]"
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -667,31 +847,200 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
             </div>
           )}
 
+          {/* TAB 2: DICOMIZER + XML */}
+          {tab === 'dicomizer' && (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] space-y-3">
+                <div>
+                  <div className="text-[13px] font-semibold text-[#191C24]">
+                    Convertir imagen (PNG/JPEG) o PDF a DICOM estándar
+                  </div>
+                  <p className="text-[11.5px] text-[#6A6E78]">
+                    Empaqueta fotografías clínicas, ecografías externas o informes PDF como objetos DICOM compatibles con cualquier PACS.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#3A3D45]">Paciente</span>
+                    <input
+                      type="text"
+                      value={dicPatient}
+                      onChange={(e) => setDicPatient(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#3A3D45]">ID Paciente</span>
+                    <input
+                      type="text"
+                      value={dicPatientId}
+                      onChange={(e) => setDicPatientId(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#3A3D45]">Descripción del estudio</span>
+                    <input
+                      type="text"
+                      value={dicStudyDesc}
+                      onChange={(e) => setDicStudyDesc(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-[#3A3D45]">Título / Serie</span>
+                    <input
+                      type="text"
+                      value={dicDocTitle}
+                      onChange={(e) => setDicDocTitle(e.target.value)}
+                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <label className="inline-flex items-center gap-2 text-[12px] text-[#3A3D45] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={dicAutoOpen}
+                      onChange={(e) => setDicAutoOpen(e.target.checked)}
+                    />
+                    Abrir automáticamente en el visor tras convertir (imágenes)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium cursor-pointer hover:bg-[#2E4F80]">
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    Elegir PNG / JPEG o PDF…
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleDicomizeFile(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {lastDicomized && (
+                  <div className="rounded-lg border border-[#D2CCBE] bg-[#FBFAF6] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[12px] font-medium text-[#191C24]">
+                        {lastDicomized.summary}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {lastDicomized.kind === 'image' && onOpenDicomFiles && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const buf = await lastDicomized.dcmBlob.arrayBuffer();
+                              onOpenDicomFiles([
+                                new File([buf], lastDicomized.fileName, { type: 'application/dicom' })
+                              ]);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#24406F] text-[#24406F] text-[11.5px] font-semibold hover:bg-[#EEF2F7]"
+                          >
+                            <ExternalLink className="w-3 h-3" /> Abrir en visor
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => triggerDownload(lastDicomized.dcmBlob, lastDicomized.fileName)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#24406F] text-white text-[11.5px] font-medium hover:bg-[#2E4F80]"
+                        >
+                          <Download className="w-3 h-3" /> Descargar .dcm
+                        </button>
+                      </div>
+                    </div>
+                    {lastDicomized.pdfUrl && (
+                      <iframe
+                        src={lastDicomized.pdfUrl}
+                        title="Vista previa Encapsulated PDF"
+                        className="w-full h-64 rounded border border-[#DEDAD0] bg-white"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                  <FileCode2 className="w-4 h-4 text-[#24406F]" />
+                  Anotaciones XML (intercambio entre estaciones)
+                </div>
+                <p className="text-[12px] text-[#6A6E78]">
+                  Exporta e importa longitudes, ángulos, Cobb, RECIST, ROIs, sondas HU, etiquetas y rectángulos PHI en formato XML validado.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasStudy}
+                    onClick={handleExportXml}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#24406F] bg-[#24406F]/10 text-[#24406F] text-[12.5px] font-semibold hover:bg-[#24406F]/20 disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Exportar XML
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#DEDAD0] bg-[#F6F3EC] text-[#191C24] text-[12.5px] font-medium cursor-pointer hover:border-[#24406F]/50">
+                    <Upload className="w-3.5 h-3.5" />
+                    Importar XML…
+                    <input
+                      type="file"
+                      accept=".xml,application/xml,text/xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleImportXml(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: COMPANION DICOM OBJECTS */}
           {tab === 'companions' && (
             <div className="space-y-4">
               <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="flex-1 min-w-[240px]">
                   <div className="text-[13px] font-semibold">
                     Importar objetos DICOM acompañantes (.dcm)
                   </div>
                   <div className="text-[12px] text-[#6A6E78]">
-                    Detecta automáticamente DICOM SEG (máscaras binarias/fraccionales), SR (informes estructurados), RTSTRUCT (contornos), GSPS (ventana y gráficos) y KOS.
+                    Detecta DICOM SEG (máscaras), SR (informes estructurados), RTSTRUCT (contornos radioterapia), GSPS (ventana y mediciones) y KOS.
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium cursor-pointer hover:bg-[#2E4F80]">
-                  <Upload className="w-3.5 h-3.5" />
-                  Seleccionar .dcm
-                  <input
-                    type="file"
-                    multiple
-                    accept=".dcm,application/dicom,*/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      void handleCompanionFiles(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasStudy && onOpenExportModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenExportModal();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#24406F]/50 bg-[#FBFAF6] text-[#24406F] text-[12px] font-medium hover:bg-[#24406F]/10"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Exportar SEG/SR/RT/GSPS…
+                    </button>
+                  )}
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium cursor-pointer hover:bg-[#2E4F80]">
+                    <Upload className="w-3.5 h-3.5" />
+                    Seleccionar .dcm
+                    <input
+                      type="file"
+                      multiple
+                      accept=".dcm,application/dicom,*/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleCompanionFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
 
               {/* RTSTRUCT ROIs */}
@@ -772,11 +1121,24 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#DEDAD0]">
                           <span className="font-semibold text-[13px]">{doc.title}</span>
-                          <span className="font-mono text-[11px] text-[#6A6E78]">
-                            {anonymize ? 'ANONIMO' : doc.patientName} · {doc.studyDate}
-                            {doc.completionFlag ? ` · ${doc.completionFlag}` : ''}
-                            {doc.verificationFlag ? ` · ${doc.verificationFlag}` : ''}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] text-[#6A6E78]">
+                              {anonymize ? 'ANONIMO' : doc.patientName} · {doc.studyDate}
+                              {doc.completionFlag ? ` · ${doc.completionFlag}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopySrText(doc)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#DEDAD0] bg-[#F6F3EC] text-[11px] text-[#24406F] hover:bg-[#EEF2F7]"
+                            >
+                              {copiedSrId === doc.id ? (
+                                <Check className="w-3 h-3 text-emerald-700" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              Copiar texto
+                            </button>
+                          </div>
                         </div>
                         <div className="max-h-56 overflow-y-auto pr-1">
                           {doc.nodes.length === 0 ? (
@@ -793,237 +1155,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
             </div>
           )}
 
-          {tab === 'cine4d' && (
-            <div className="space-y-3">
-              {multiphaseSeries.length < 2 ? (
-                <div className="p-6 text-center rounded-lg border border-dashed border-[#D2CCBE] text-[13px] text-[#6A6E78]">
-                  Carga un estudio con al menos 2 series (p. ej. sin contraste, arterial, venosa, tardía o fases cardíacas) para reproducir cine 4D sincronizado en el mismo corte anatómico.
-                </div>
-              ) : (
-                <>
-                  <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={selectedPhaseUids.length < 2}
-                      onClick={() => setPlaying4D((v) => !v)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium hover:bg-[#2E4F80] disabled:opacity-40"
-                    >
-                      {playing4D ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      {playing4D ? 'Pausar 4D' : 'Reproducir 4D'}
-                    </button>
-                    <label className="inline-flex items-center gap-2 text-[12.5px] text-[#3A3D45]">
-                      <span>Velocidad:</span>
-                      <input
-                        type="range"
-                        min={0.5}
-                        max={8}
-                        step={0.5}
-                        value={fps4D}
-                        onChange={(e) => setFps4D(Number(e.target.value))}
-                        className="w-28"
-                      />
-                      <span className="font-mono text-[12px] w-14">{fps4D.toFixed(1)} fps</span>
-                    </label>
-                    <span className="font-mono text-[12px] text-[#6A6E78] ml-auto">
-                      Fase {Math.min(phaseIdx + 1, selectedPhaseUids.length)}/{selectedPhaseUids.length} · Z normalizado mantenido
-                    </span>
-                  </div>
-
-                  {selectedPhaseUids.length >= 2 && (
-                    <div className="px-1">
-                      <input
-                        type="range"
-                        min={0}
-                        max={selectedPhaseUids.length - 1}
-                        value={Math.min(phaseIdx, selectedPhaseUids.length - 1)}
-                        onChange={(e) => {
-                          const idx = Number(e.target.value);
-                          setPhaseIdx(idx);
-                          const normZ = volume.nz > 1 ? pos.z / (volume.nz - 1) : 0;
-                          onSelectSeriesSync(selectedPhaseUids[idx], normZ);
-                        }}
-                        className="w-full"
-                      />
-                    </div>
-                  )}
-
-                  <div className="space-y-1">
-                    {multiphaseSeries.map((ser, i) => {
-                      const checked = selectedPhaseUids.includes(ser.seriesUid);
-                      const isCur = ser.seriesUid === activeSeriesUid;
-                      return (
-                        <label
-                          key={ser.seriesUid}
-                          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border cursor-pointer text-[12.5px] ${
-                            isCur
-                              ? 'border-[#24406F] bg-[#24406F]/8'
-                              : 'border-[#DEDAD0] bg-[#FBFAF6]'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setSelectedPhaseUids((prev) =>
-                                e.target.checked
-                                  ? [...prev, ser.seriesUid]
-                                  : prev.filter((id) => id !== ser.seriesUid)
-                              );
-                            }}
-                          />
-                          <span className="font-mono text-[11px] text-[#6A6E78]">#{i + 1}</span>
-                          <span className="font-medium flex-1 truncate">{ser.seriesDesc}</span>
-                          <span className="font-mono text-[11px] text-[#6A6E78]">
-                            {ser.modality} · {ser.volume.nz} cortes
-                            {ser.acquisitionTime ? ` · ${ser.acquisitionTime.slice(0, 6)}` : ''}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {tab === 'petsuv' && (
-            <div className="space-y-4">
-              {volume.meta.modality !== 'PT' && (
-                <div className="px-3 py-2 rounded-md bg-amber-50 border border-amber-300 text-amber-900 text-[12px]">
-                  La serie activa tiene modalidad <span className="font-mono font-bold">{volume.meta.modality || 'N/A'}</span>. El cálculo SUVbw está diseñado para estudios PET (<span className="font-mono">PT</span>) en Bq/mL.
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0]">
-                <label className="text-[12px] space-y-1">
-                  <span className="font-semibold text-[#3A3D45]">Peso paciente (kg)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="1"
-                    value={petSuvParams.patientWeightKg ?? ''}
-                    onChange={(e) => {
-                      const v = Number.parseFloat(e.target.value);
-                      onPetSuvParamsChange({
-                        ...petSuvParams,
-                        patientWeightKg: Number.isFinite(v) && v > 0 ? v : null,
-                        isEstimated: true
-                      });
-                    }}
-                    placeholder="Ej. 70"
-                    className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
-                  />
-                </label>
-                <label className="text-[12px] space-y-1">
-                  <span className="font-semibold text-[#3A3D45]">Dosis inyectada (MBq)</span>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0.1"
-                    value={
-                      petSuvParams.injectedDoseBq !== null
-                        ? Math.round((petSuvParams.injectedDoseBq / 1e6) * 100) / 100
-                        : ''
-                    }
-                    onChange={(e) => {
-                      const v = Number.parseFloat(e.target.value);
-                      onPetSuvParamsChange({
-                        ...petSuvParams,
-                        injectedDoseBq: Number.isFinite(v) && v > 0 ? v * 1e6 : null,
-                        isEstimated: true
-                      });
-                    }}
-                    placeholder="Ej. 370 (FDG)"
-                    className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
-                  />
-                </label>
-                <label className="text-[12px] space-y-1">
-                  <span className="font-semibold text-[#3A3D45]">Semivida (s)</span>
-                  <input
-                    type="number"
-                    step="1"
-                    min="1"
-                    value={petSuvParams.halfLifeSec ?? ''}
-                    onChange={(e) => {
-                      const v = Number.parseFloat(e.target.value);
-                      onPetSuvParamsChange({
-                        ...petSuvParams,
-                        halfLifeSec: Number.isFinite(v) && v > 0 ? v : null,
-                        isEstimated: true
-                      });
-                    }}
-                    placeholder="18F = 6586.2 s"
-                    className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
-                  />
-                </label>
-              </div>
-
-              <div className="p-3 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] flex flex-wrap items-center justify-between gap-2">
-                <div className="text-[12.5px]">
-                  <span className="font-semibold">Vóxel actual ({pos.x}, {pos.y}, {pos.z}):</span>{' '}
-                  <span className="font-mono">{currentVoxelVal.toFixed(1)} {petSuvParams.units}</span>
-                </div>
-                <div className="font-mono text-[14px] font-bold text-[#24406F]">
-                  {cursorSuv
-                    ? `SUVbw = ${cursorSuv.suvBw.toFixed(3)} g/mL (${cursorSuv.elapsedMin} min dec.)`
-                    : 'Introduce peso y dosis para calcular SUVbw'}
-                </div>
-              </div>
-
-              {petSuvParams.isEstimated && cursorSuv && (
-                <p className="text-[11.5px] text-amber-800">
-                  Aviso: algún parámetro fue introducido o ajustado manualmente (valor estimado, verificar etiquetas DICOM 0010,1030 / 0018,1074 / 0018,1075).
-                </p>
-              )}
-
-              <div className="space-y-1.5">
-                <h3 className="text-[13px] font-bold text-[#24406F]">
-                  SUVbw en ROIs activas ({rois.length})
-                </h3>
-                {rois.length === 0 ? (
-                  <p className="text-[12px] text-[#6A6E78]">
-                    Dibuja una ROI en 2D para ver SUVmean y SUVmax automáticamente.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto border border-[#DEDAD0] rounded-lg">
-                    <table className="w-full text-[12px] text-left">
-                      <thead className="bg-[#F1F0EA] text-[#3A3D45]">
-                        <tr>
-                          <th className="px-2.5 py-1.5">ROI</th>
-                          <th className="px-2.5 py-1.5">Plano / Corte</th>
-                          <th className="px-2.5 py-1.5 font-mono">Media</th>
-                          <th className="px-2.5 py-1.5 font-mono">Máx</th>
-                          <th className="px-2.5 py-1.5 font-mono">SUVmean</th>
-                          <th className="px-2.5 py-1.5 font-mono">SUVmax</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rois.map((r, idx) => {
-                          const sm = computePetSuvBw(r.mean, petSuvParams);
-                          const sx = computePetSuvBw(r.max, petSuvParams);
-                          return (
-                            <tr key={r.id} className="border-t border-[#DEDAD0]">
-                              <td className="px-2.5 py-1.5 font-medium">{r.label || `ROI ${idx + 1}`}</td>
-                              <td className="px-2.5 py-1.5 font-mono">{r.view.slice(0, 2).toUpperCase()} #{r.slice + 1}</td>
-                              <td className="px-2.5 py-1.5 font-mono">{r.mean.toFixed(1)}</td>
-                              <td className="px-2.5 py-1.5 font-mono">{r.max.toFixed(1)}</td>
-                              <td className="px-2.5 py-1.5 font-mono font-semibold text-[#24406F]">
-                                {sm ? sm.suvBw.toFixed(3) : '—'}
-                              </td>
-                              <td className="px-2.5 py-1.5 font-mono font-semibold text-[#24406F]">
-                                {sx ? sx.suvBw.toFixed(3) : '—'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
+          {/* TAB 4: ZIP + DICOMDIR */}
           {tab === 'zip' && (
             <div className="space-y-4">
               <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] space-y-2.5 text-[13px]">
@@ -1077,7 +1209,7 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
               {shutterBoxes.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[12px] font-semibold text-[#3A3D45]">
-                    Shutters activos (herramienta “Ocultar PHI” en barra 2D):
+                    Rectángulos PHI activos (herramienta «Especiales → Ocultar PHI»):
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {shutterBoxes.map((sb) => (
@@ -1138,98 +1270,261 @@ export const WeasisToolsModal: React.FC<WeasisToolsModalProps> = ({
             </div>
           )}
 
-          {tab === 'dicomizer' && (
+          {/* TAB 5: CINE 4D + PET SUV */}
+          {isQuantTab && (
             <div className="space-y-4">
-              <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] space-y-3">
-                <div className="text-[13px] font-semibold">
-                  Dicomizer básico (PNG/JPEG → DICOM SC · PDF → Encapsulated PDF DICOM)
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
-                  <label className="space-y-1">
-                    <span className="font-medium text-[#3A3D45]">Paciente</span>
-                    <input
-                      type="text"
-                      value={dicPatient}
-                      onChange={(e) => setDicPatient(e.target.value)}
-                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-medium text-[#3A3D45]">ID Paciente</span>
-                    <input
-                      type="text"
-                      value={dicPatientId}
-                      onChange={(e) => setDicPatientId(e.target.value)}
-                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-medium text-[#3A3D45]">Descripción del estudio</span>
-                    <input
-                      type="text"
-                      value={dicStudyDesc}
-                      onChange={(e) => setDicStudyDesc(e.target.value)}
-                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="font-medium text-[#3A3D45]">Título / Serie</span>
-                    <input
-                      type="text"
-                      value={dicDocTitle}
-                      onChange={(e) => setDicDocTitle(e.target.value)}
-                      className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6]"
-                    />
-                  </label>
-                </div>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium cursor-pointer hover:bg-[#2E4F80]">
-                  <FilePlus2 className="w-3.5 h-3.5" />
-                  Elegir imagen (PNG/JPEG) o PDF…
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.pdf"
-                    className="hidden"
-                    onChange={(e) => {
-                      void handleDicomizeFile(e.target.files?.[0] ?? null);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#F1F0EA] border border-[#DEDAD0]">
+                <button
+                  type="button"
+                  onClick={() => setQuantSubTab('cine4d')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded text-[12px] font-semibold transition-colors ${
+                    quantSubTab === 'cine4d'
+                      ? 'bg-[#24406F] text-white'
+                      : 'text-[#3A3D45] hover:bg-[#E4E0D5]'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  Cine 4D Multifase ({multiphaseSeries.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuantSubTab('petsuv')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded text-[12px] font-semibold transition-colors ${
+                    quantSubTab === 'petsuv'
+                      ? 'bg-[#24406F] text-white'
+                      : 'text-[#3A3D45] hover:bg-[#E4E0D5]'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  PET SUVbw
+                </button>
               </div>
 
-              <div className="p-3 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] space-y-2.5">
-                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
-                  <FileCode2 className="w-4 h-4 text-[#24406F]" />
-                  Anotaciones XML (intercambio seguro, estilo Weasis)
+              {quantSubTab === 'cine4d' ? (
+                <div className="space-y-3">
+                  {multiphaseSeries.length < 2 ? (
+                    <div className="p-6 text-center rounded-lg border border-dashed border-[#D2CCBE] text-[13px] text-[#6A6E78]">
+                      Este estudio tiene actualmente {multiphaseSeries.length} serie. Cuando cargues un estudio multifase (p. ej. basal + arterial + venosa + tardía o fases cardíacas), aquí podrás reproducir las fases sincronizadas al mismo nivel anatómico.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0] flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={cine4DPhaseUids.length < 2}
+                          onClick={() => onCine4DPlayingChange(!cine4DPlaying)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#24406F] text-[#FBFAF6] text-[12.5px] font-medium hover:bg-[#2E4F80] disabled:opacity-40"
+                        >
+                          {cine4DPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                          {cine4DPlaying ? 'Pausar 4D' : 'Reproducir 4D'}
+                        </button>
+                        <label className="inline-flex items-center gap-2 text-[12.5px] text-[#3A3D45]">
+                          <span>Velocidad:</span>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={8}
+                            step={0.5}
+                            value={cine4DFps}
+                            onChange={(e) => onCine4DFpsChange(Number(e.target.value))}
+                            className="w-28"
+                          />
+                          <span className="font-mono text-[12px] w-14">{cine4DFps.toFixed(1)} fps</span>
+                        </label>
+                        <span className="font-mono text-[12px] text-[#6A6E78] ml-auto">
+                          Fase {Math.min(cine4DPhaseIdx + 1, cine4DPhaseUids.length)}/{cine4DPhaseUids.length}
+                        </span>
+                      </div>
+
+                      {cine4DPhaseUids.length >= 2 && (
+                        <div className="px-1">
+                          <input
+                            type="range"
+                            min={0}
+                            max={cine4DPhaseUids.length - 1}
+                            value={Math.min(cine4DPhaseIdx, cine4DPhaseUids.length - 1)}
+                            onChange={(e) => {
+                              const idx = Number(e.target.value);
+                              onCine4DPhaseIdxChange(idx);
+                              const normZ = volume.nz > 1 ? pos.z / (volume.nz - 1) : 0;
+                              onSelectSeriesSync(cine4DPhaseUids[idx], normZ);
+                            }}
+                            className="w-full"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        {multiphaseSeries.map((ser, i) => {
+                          const checked = cine4DPhaseUids.includes(ser.seriesUid);
+                          const isCur = ser.seriesUid === activeSeriesUid;
+                          return (
+                            <label
+                              key={ser.seriesUid}
+                              className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border cursor-pointer text-[12.5px] ${
+                                isCur
+                                  ? 'border-[#24406F] bg-[#24406F]/8'
+                                  : 'border-[#DEDAD0] bg-[#FBFAF6]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...cine4DPhaseUids, ser.seriesUid]
+                                    : cine4DPhaseUids.filter((id) => id !== ser.seriesUid);
+                                  onCine4DPhaseUidsChange(next);
+                                  if (next.length < 2 && cine4DPlaying) {
+                                    onCine4DPlayingChange(false);
+                                  }
+                                }}
+                              />
+                              <span className="font-mono text-[11px] text-[#6A6E78]">#{i + 1}</span>
+                              <span className="font-medium flex-1 truncate">{ser.seriesDesc}</span>
+                              <span className="font-mono text-[11px] text-[#6A6E78]">
+                                {ser.modality} · {ser.volume.nz} cortes
+                                {ser.acquisitionTime ? ` · ${ser.acquisitionTime.slice(0, 6)}` : ''}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </div>
-                <p className="text-[12px] text-[#6A6E78]">
-                  Exporta e importa longitudes, ángulos, Cobb, RECIST, ROIs, sondas HU, etiquetas y shutters en XML limpio (rechaza automáticamente declaraciones DOCTYPE/ENTITY).
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={!hasStudy}
-                    onClick={handleExportXml}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#24406F] bg-[#24406F]/10 text-[#24406F] text-[12.5px] font-semibold hover:bg-[#24406F]/20 disabled:opacity-40"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Exportar XML
-                  </button>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#DEDAD0] bg-[#F6F3EC] text-[#191C24] text-[12.5px] font-medium cursor-pointer hover:border-[#24406F]/50">
-                    <Upload className="w-3.5 h-3.5" />
-                    Importar XML…
-                    <input
-                      type="file"
-                      accept=".xml,application/xml,text/xml"
-                      className="hidden"
-                      onChange={(e) => {
-                        void handleImportXml(e.target.files?.[0] ?? null);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
+              ) : (
+                <div className="space-y-4">
+                  <div className="px-3 py-2 rounded-md bg-[#F6F3EC] border border-[#DEDAD0] text-[#3A3D45] text-[12px]">
+                    Modalidad activa:{' '}
+                    <span className="font-mono font-bold text-[#24406F]">{volume.meta.modality || 'N/A'}</span>
+                    {volume.meta.modality !== 'PT' &&
+                      ' · Los parámetros de radiotrazador aplican a estudios PET (PT en Bq/mL); puedes simular o ajustar valores manualmente abajo.'}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg bg-[#F6F3EC] border border-[#DEDAD0]">
+                    <label className="text-[12px] space-y-1">
+                      <span className="font-semibold text-[#3A3D45]">Peso paciente (kg)</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="1"
+                        value={petSuvParams.patientWeightKg ?? ''}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          onPetSuvParamsChange({
+                            ...petSuvParams,
+                            patientWeightKg: Number.isFinite(v) && v > 0 ? v : null,
+                            isEstimated: true
+                          });
+                        }}
+                        placeholder="Ej. 70"
+                        className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
+                      />
+                    </label>
+                    <label className="text-[12px] space-y-1">
+                      <span className="font-semibold text-[#3A3D45]">Dosis inyectada (MBq)</span>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0.1"
+                        value={
+                          petSuvParams.injectedDoseBq !== null
+                            ? Math.round((petSuvParams.injectedDoseBq / 1e6) * 100) / 100
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          onPetSuvParamsChange({
+                            ...petSuvParams,
+                            injectedDoseBq: Number.isFinite(v) && v > 0 ? v * 1e6 : null,
+                            isEstimated: true
+                          });
+                        }}
+                        placeholder="Ej. 370 (FDG)"
+                        className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
+                      />
+                    </label>
+                    <label className="text-[12px] space-y-1">
+                      <span className="font-semibold text-[#3A3D45]">Semivida (s)</span>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        value={petSuvParams.halfLifeSec ?? ''}
+                        onChange={(e) => {
+                          const v = Number.parseFloat(e.target.value);
+                          onPetSuvParamsChange({
+                            ...petSuvParams,
+                            halfLifeSec: Number.isFinite(v) && v > 0 ? v : null,
+                            isEstimated: true
+                          });
+                        }}
+                        placeholder="18F = 6586.2 s"
+                        className="w-full px-2 py-1 rounded border border-[#D2CCBE] bg-[#FBFAF6] font-mono text-[13px]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="p-3 rounded-lg border border-[#DEDAD0] bg-[#FBFAF6] flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12.5px]">
+                      <span className="font-semibold">Vóxel actual ({pos.x}, {pos.y}, {pos.z}):</span>{' '}
+                      <span className="font-mono">{currentVoxelVal.toFixed(1)} {petSuvParams.units}</span>
+                    </div>
+                    <div className="font-mono text-[14px] font-bold text-[#24406F]">
+                      {cursorSuv
+                        ? `SUVbw = ${cursorSuv.suvBw.toFixed(3)} g/mL (${cursorSuv.elapsedMin} min dec.)`
+                        : 'Introduce peso y dosis para calcular SUVbw'}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h3 className="text-[13px] font-bold text-[#24406F]">
+                      SUVbw en ROIs activas ({rois.length})
+                    </h3>
+                    {rois.length === 0 ? (
+                      <p className="text-[12px] text-[#6A6E78]">
+                        Dibuja una ROI en 2D para ver SUVmean y SUVmax automáticamente.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto border border-[#DEDAD0] rounded-lg">
+                        <table className="w-full text-[12px] text-left">
+                          <thead className="bg-[#F1F0EA] text-[#3A3D45]">
+                            <tr>
+                              <th className="px-2.5 py-1.5">ROI</th>
+                              <th className="px-2.5 py-1.5">Plano / Corte</th>
+                              <th className="px-2.5 py-1.5 font-mono">Media</th>
+                              <th className="px-2.5 py-1.5 font-mono">Máx</th>
+                              <th className="px-2.5 py-1.5 font-mono">SUVmean</th>
+                              <th className="px-2.5 py-1.5 font-mono">SUVmax</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rois.map((r, idx) => {
+                              const sm = computePetSuvBw(r.mean, petSuvParams);
+                              const sx = computePetSuvBw(r.max, petSuvParams);
+                              return (
+                                <tr key={r.id} className="border-t border-[#DEDAD0]">
+                                  <td className="px-2.5 py-1.5 font-medium">{r.label || `ROI ${idx + 1}`}</td>
+                                  <td className="px-2.5 py-1.5 font-mono">{r.view.slice(0, 2).toUpperCase()} #{r.slice + 1}</td>
+                                  <td className="px-2.5 py-1.5 font-mono">{r.mean.toFixed(1)}</td>
+                                  <td className="px-2.5 py-1.5 font-mono">{r.max.toFixed(1)}</td>
+                                  <td className="px-2.5 py-1.5 font-mono font-semibold text-[#24406F]">
+                                    {sm ? sm.suvBw.toFixed(3) : '—'}
+                                  </td>
+                                  <td className="px-2.5 py-1.5 font-mono font-semibold text-[#24406F]">
+                                    {sx ? sx.suvBw.toFixed(3) : '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>

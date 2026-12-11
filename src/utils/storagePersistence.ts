@@ -2,11 +2,15 @@ import type {
   AiAssistPlugin,
   AngleMeasurement,
   AuditLogEntry,
+  CobbAngleMeasurement,
   ComparisonDeltaEntry,
   FeatureModuleDef,
   HuProbe,
+  KeyImageItem,
   LengthMeasurement,
+  RecistMeasurement,
   RoiMeasurement,
+  ShutterBox,
   TextAnnotation
 } from '../types/dicom';
 
@@ -19,9 +23,13 @@ export interface PersistedSeriesAnnotations {
   updatedAt: string;
   lengths: LengthMeasurement[];
   angles: AngleMeasurement[];
+  cobbAngles?: CobbAngleMeasurement[];
+  recistMeasures?: RecistMeasurement[];
   rois: RoiMeasurement[];
   probes: HuProbe[];
   textAnnotations: TextAnnotation[];
+  shutterBoxes?: ShutterBox[];
+  keyImages?: KeyImageItem[];
 }
 
 function safeKey(prefix: string, uid: string): string {
@@ -39,9 +47,13 @@ export function loadSeriesAnnotations(seriesUid: string): PersistedSeriesAnnotat
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
       lengths: Array.isArray(parsed.lengths) ? parsed.lengths : [],
       angles: Array.isArray(parsed.angles) ? parsed.angles : [],
+      cobbAngles: Array.isArray(parsed.cobbAngles) ? parsed.cobbAngles : [],
+      recistMeasures: Array.isArray(parsed.recistMeasures) ? parsed.recistMeasures : [],
       rois: Array.isArray(parsed.rois) ? parsed.rois : [],
       probes: Array.isArray(parsed.probes) ? parsed.probes : [],
-      textAnnotations: Array.isArray(parsed.textAnnotations) ? parsed.textAnnotations : []
+      textAnnotations: Array.isArray(parsed.textAnnotations) ? parsed.textAnnotations : [],
+      shutterBoxes: Array.isArray(parsed.shutterBoxes) ? parsed.shutterBoxes : [],
+      keyImages: Array.isArray(parsed.keyImages) ? parsed.keyImages : []
     };
   } catch {
     return null;
@@ -54,14 +66,27 @@ export function saveSeriesAnnotations(payload: PersistedSeriesAnnotations): void
     const isEmpty =
       payload.lengths.length === 0 &&
       payload.angles.length === 0 &&
+      (payload.cobbAngles?.length ?? 0) === 0 &&
+      (payload.recistMeasures?.length ?? 0) === 0 &&
       payload.rois.length === 0 &&
       payload.probes.length === 0 &&
-      payload.textAnnotations.length === 0;
+      payload.textAnnotations.length === 0 &&
+      (payload.shutterBoxes?.length ?? 0) === 0 &&
+      (payload.keyImages?.length ?? 0) === 0;
     const key = safeKey(ANN_PREFIX, payload.seriesUid);
     if (isEmpty) {
       window.localStorage.removeItem(key);
     } else {
-      window.localStorage.setItem(key, JSON.stringify(payload));
+      // Strip heavy thumbnail data URLs if present so localStorage quota stays lean
+      const compactKeyImages = payload.keyImages?.map((ki) =>
+        ki.thumbnailDataUrl && ki.thumbnailDataUrl.length > 24000
+          ? { ...ki, thumbnailDataUrl: undefined }
+          : ki
+      );
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ ...payload, keyImages: compactKeyImages })
+      );
     }
   } catch {
     // Ignore quota errors

@@ -2,10 +2,13 @@ import React from 'react';
 import {
   AppWindow,
   Columns2,
+  Film,
   FolderPlus,
   Grid2x2,
   Link2,
   Link2Off,
+  Pause,
+  Play,
   Plus,
   Square,
   X
@@ -25,6 +28,14 @@ interface StudyWorkspaceBarProps {
   onWindowModeChange: (mode: WindowArrangementMode) => void;
   onToggleSyncScroll: () => void;
   onCascadeFloating?: () => void;
+  cine4DInfo?: {
+    playing: boolean;
+    phaseIdx: number;
+    totalPhases: number;
+    fps: number;
+    onTogglePlay: () => void;
+    onOpen4D: () => void;
+  } | null;
 }
 
 export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
@@ -39,7 +50,8 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
   onNewWindowFolder,
   onWindowModeChange,
   onToggleSyncScroll,
-  onCascadeFloating
+  onCascadeFloating,
+  cine4DInfo
 }) => {
   if (windows.length === 0) return null;
 
@@ -140,6 +152,30 @@ export const StudyWorkspaceBar: React.FC<StudyWorkspaceBarProps> = ({
 
       {/* Multi-window controls */}
       <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-[#D4CFC2]">
+        {cine4DInfo && cine4DInfo.totalPhases >= 2 && (
+          <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#24406F]/50 bg-[#24406F]/10 text-[#24406F] text-[11px] font-mono font-semibold whitespace-nowrap">
+            <button
+              type="button"
+              onClick={cine4DInfo.onTogglePlay}
+              title={cine4DInfo.playing ? 'Pausar cine 4D' : 'Reanudar cine 4D'}
+              className="inline-flex items-center gap-1 hover:text-[#191C24]"
+            >
+              {cine4DInfo.playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>
+                4D {Math.min(cine4DInfo.phaseIdx + 1, cine4DInfo.totalPhases)}/{cine4DInfo.totalPhases}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={cine4DInfo.onOpen4D}
+              title="Configurar fases y velocidad 4D"
+              className="p-0.5 rounded hover:bg-[#24406F]/15"
+            >
+              <Film className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
         {windowMode !== 'tabs' && windows.length > 1 && (
           <button
             type="button"

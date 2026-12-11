@@ -4,6 +4,7 @@ import {
   BookOpen,
   Box,
   Brush,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -46,7 +47,11 @@ import {
 import { ingestDicomFiles, type DicomLoadProgress } from './dicom/dicomLoader';
 import { getDisplayMeta, voxelToPatientLPS } from './dicom/dicomGeometry';
 import { createEmptyVolume } from './dicom/emptyVolume';
-import { rasterizeRtRoiToMask, type CompanionImportResult } from './dicom/dicomCompanionReader';
+import {
+  importDicomCompanionBuffer,
+  rasterizeRtRoiToMask,
+  type CompanionImportResult
+} from './dicom/dicomCompanionReader';
 import type { importAnnotationsFromXml } from './dicom/dicomPackageExporter';
 import { Advanced3DModal } from './components/Advanced3DModal';
 import { AiQuantModal } from './components/AiQuantModal';
@@ -125,18 +130,20 @@ import type {
 import {
   applySpatialCalibrationToVolume,
   computeMprCrosshairClipBox,
+  detectMultiphaseSeries,
   extractPetSuvParams,
   VOI_LUT_SHAPE_OPTIONS
 } from './utils/weasisClinical';
 import {
   COLORMAP_OPTIONS,
+  get2DColorLut,
   loadCustomWindowPresets,
   mergeWindowPresets,
   saveCustomWindowPresets,
   TRANSFER_PRESETS_3D,
   tissueNameFromHU
 } from './utils/colormaps';
-import { getPlaneDims, sampleVoxel, sliceIndexToMm } from './utils/mprEngine';
+import { extractMprSliceHU, getPlaneDims, sampleVoxel, sliceIndexToMm } from './utils/mprEngine';
 import { getHoverVoxelInfo, subscribeHoverVoxel } from './utils/cursorProbeStore';
 import {
   applyLassoSculpt3D,
@@ -390,6 +397,11 @@ export function App() {
   );
   const [weasisModalOpen, setWeasisModalOpen] = useState<boolean>(false);
   const [weasisModalTab, setWeasisModalTab] = useState<WeasisModalTab>('kos');
+  const [specialToolsOpen, setSpecialToolsOpen] = useState<boolean>(false);
+  const [cine4DPlaying, setCine4DPlaying] = useState<boolean>(false);
+  const [cine4DFps, setCine4DFps] = useState<number>(2);
+  const [cine4DPhaseUids, setCine4DPhaseUids] = useState<string[]>([]);
+  const [cine4DPhaseIdx, setCine4DPhaseIdx] = useState<number>(0);
 
   // Weasis-style Multi-Study Window & Tab Manager state
   const [studyWindows, setStudyWindows] = useState<StudyWindowSnapshot[]>([]);
@@ -501,6 +513,7 @@ export function App() {
       setLockReason(reason);
       setLocked(true);
       setCinePlaying(false);
+      setCine4DPlaying(false);
       recordAudit('SESSION_LOCK', `Bloqueo (${reason})`);
     },
     [security.encryptionEnabled, recordAudit]
@@ -748,11 +761,36 @@ export function App() {
   const compareFileInputRef = useRef<HTMLInputElement>(null);
   const newWindowFileInputRef = useRef<HTMLInputElement>(null);
   const newWindowFolderInputRef = useRef<HTMLInputElement>(null);
+  const specialToolsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!specialToolsOpen) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      if (specialToolsRef.current && !specialToolsRef.current.contains(ev.target as Node)) {
+        setSpecialToolsOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    return () => window.removeEventListener('mousedown', onMouseDown);
+  }, [specialToolsOpen]);
 
   const openWeasisTools = useCallback((tab: WeasisModalTab = 'kos') => {
     setWeasisModalTab(tab);
     setWeasisModalOpen(true);
   }, []);
+
+  const handleJumpToPlaneSlice = useCallback(
+    (plane: Plane2D, slice: number) => {
+      setWindowMode('tabs');
+      if (layout === 'volume' || layout === 'compare' || layout === 'fusion') {
+        setLayout(enabled3D ? 'quad' : 'mprStrip');
+      }
+      setActiveView(plane);
+      const d = getPlaneDims(volume, plane);
+      setPos((cur) => ({ ...cur, [d.axis]: Math.max(0, Math.min(d.maxSlice, slice)) }));
+    },
+    [layout, enabled3D, volume]
+  );
 
   // Refresh PET SUV parameters automatically when switching volumes
   useEffect(() => {
@@ -849,11 +887,27 @@ export function App() {
       updatedAt: new Date().toISOString(),
       lengths,
       angles,
+      cobbAngles,
+      recistMeasures,
       rois,
       probes,
-      textAnnotations
+      textAnnotations,
+      shutterBoxes,
+      keyImages: keyImages.filter((k) => k.seriesUid === effectiveSeriesKey)
     });
-  }, [effectiveSeriesKey, hasStudy, lengths, angles, rois, probes, textAnnotations]);
+  }, [
+    effectiveSeriesKey,
+    hasStudy,
+    lengths,
+    angles,
+    cobbAngles,
+    recistMeasures,
+    rois,
+    probes,
+    textAnnotations,
+    shutterBoxes,
+    keyImages
+  ]);
 
   // Sync comparison deltas when active study pair changes
   useEffect(() => {
@@ -923,16 +977,77 @@ export function App() {
     annotationOrderRef.current.push({ kind: 'shutter', id });
     setShutterBoxes((prev) => [...prev, { ...s, id }]);
   }, []);
+  const renderSliceThumbnail = useCallback(
+    (plane: Plane2D, slice: number, winW: number, winL: number): string | undefined => {
+      try {
+        const d = getPlaneDims(volume, plane);
+        if (d.w <= 0 || d.h <= 0) return undefined;
+        const clampedSlice = Math.max(0, Math.min(d.maxSlice, slice));
+        const samplePos = { ...pos, [d.axis]: clampedSlice };
+        const buf = new Float32Array(d.w * d.h);
+        extractMprSliceHU(
+          volume,
+          plane,
+          samplePos,
+          projMode,
+          slabMm,
+          obliqueDeg,
+          buf,
+          obliqueTiltDeg,
+          interpolation
+        );
+        const canvas = document.createElement('canvas');
+        const maxSide = 192;
+        const scale = Math.min(1, maxSide / Math.max(d.w, d.h));
+        const tw = Math.max(24, Math.round(d.w * scale));
+        const th = Math.max(24, Math.round(d.h * scale));
+        const off = document.createElement('canvas');
+        off.width = d.w;
+        off.height = d.h;
+        const octx = off.getContext('2d', { alpha: false });
+        if (!octx) return undefined;
+        const img = octx.createImageData(d.w, d.h);
+        const px32 = new Uint32Array(img.data.buffer);
+        const lut = get2DColorLut(colormap, invert !== Boolean(volume.geometry?.isMonochrome1));
+        const lut32 = new Uint32Array(lut.buffer, lut.byteOffset, 256);
+        const safeW = Math.max(1, winW);
+        const low = winL - safeW / 2;
+        const invRange = 255 / safeW;
+        for (let i = 0; i < buf.length; i++) {
+          let idx = ((buf[i] - low) * invRange) | 0;
+          if (idx < 0) idx = 0;
+          else if (idx > 255) idx = 255;
+          px32[i] = lut32[idx];
+        }
+        octx.putImageData(img, 0, 0);
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return undefined;
+        ctx.drawImage(off, 0, 0, tw, th);
+        return canvas.toDataURL('image/jpeg', 0.82);
+      } catch {
+        return undefined;
+      }
+    },
+    [volume, pos, projMode, slabMm, obliqueDeg, obliqueTiltDeg, interpolation, colormap, invert]
+  );
+
   const handleToggleKeyImage = useCallback(
     (plane: Plane2D, slice: number, note?: string) => {
       const sUid = activeSeriesUid ?? volume.id;
+      const thumb = capture2DRefs.current[plane]?.() ?? renderSliceThumbnail(plane, slice, ww, wl);
       setKeyImages((prev) => {
         const exists = prev.find((k) => k.seriesUid === sUid && k.view === plane && k.slice === slice);
         if (exists && !note) {
           return prev.filter((k) => k.id !== exists.id);
         }
         if (exists && note) {
-          return prev.map((k) => (k.id === exists.id ? { ...k, note } : k));
+          return prev.map((k) =>
+            k.id === exists.id
+              ? { ...k, note, thumbnailDataUrl: k.thumbnailDataUrl || thumb }
+              : k
+          );
         }
         const item: KeyImageItem = {
           id: `ki-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -943,13 +1058,37 @@ export function App() {
           ww,
           wl,
           note: note ?? '',
+          thumbnailDataUrl: thumb,
           createdAt: new Date().toISOString()
         };
         return [...prev, item];
       });
     },
-    [activeSeriesUid, volume.id, volume.sopInstanceUids, ww, wl]
+    [activeSeriesUid, volume.id, volume.sopInstanceUids, ww, wl, renderSliceThumbnail]
   );
+
+  const handleAttachKeyImagesToSnapshots = useCallback((): number => {
+    let added = 0;
+    const nextSnaps: CapturedSnapshot[] = [];
+    for (const ki of keyImages) {
+      const caption = `[${ki.view.slice(0, 2).toUpperCase()} #${ki.slice + 1}]${ki.note ? ` ${ki.note}` : ''}`;
+      if (snapshots.some((s) => s.caption === caption)) continue;
+      const url = ki.thumbnailDataUrl || renderSliceThumbnail(ki.view, ki.slice, ki.ww, ki.wl);
+      if (!url) continue;
+      added++;
+      nextSnaps.push({
+        id: `snap_ki_${ki.id}`,
+        view: ki.view,
+        caption,
+        dataUrl: url,
+        createdAt: ki.createdAt
+      });
+    }
+    if (nextSnaps.length > 0) {
+      setSnapshots((prev) => [...prev, ...nextSnaps]);
+    }
+    return added;
+  }, [keyImages, snapshots, renderSliceThumbnail]);
   const handleCalibrateLine = useCallback(
     (measuredMm: number, realMm: number) => {
       if (measuredMm <= 0.05 || realMm <= 0.05) return;
@@ -981,9 +1120,13 @@ export function App() {
         const mask = segMaskRef.current ?? createSegmentationMask(volume);
         if (res.data.maskData.length === mask.data.length) {
           mask.data.set(res.data.maskData);
+          mask.version += 1;
           segMaskRef.current = mask;
-          setSegMaskVersion((v) => v + 1);
+          setSegMaskVersion(mask.version);
           setSegments((prev) => [...prev, ...res.data.segments]);
+          if (res.data.segments.length > 0) {
+            setActiveBrushSegId(res.data.segments[0].id);
+          }
           setShowSegOverlay2D(true);
         }
         recordAudit('IMPORT_DICOM_SEG', `${fileName} (${res.data.segments.length} seg.)`);
@@ -1018,9 +1161,11 @@ export function App() {
         return;
       }
       const seg = rasterizeRtRoiToMask(roi, volume, mask.data, nextId);
+      mask.version += 1;
       segMaskRef.current = mask;
-      setSegMaskVersion((v) => v + 1);
+      setSegMaskVersion(mask.version);
       setSegments((prev) => [...prev, seg]);
+      setActiveBrushSegId(seg.id);
       setShowSegOverlay2D(true);
       recordAudit('RTSTRUCT_RASTERIZE', `${roi.name} (${seg.volumeMl.toFixed(2)} mL)`);
     },
@@ -1057,6 +1202,46 @@ export function App() {
     },
     []
   );
+
+  // Sync detected multiphase series and run lifted 4D timer cleanly outside modal
+  const detected4DSeries = useMemo(() => detectMultiphaseSeries(loadedSeries), [loadedSeries]);
+  useEffect(() => {
+    if (detected4DSeries.length >= 2) {
+      setCine4DPhaseUids(detected4DSeries.map((s) => s.seriesUid));
+      setCine4DPhaseIdx(0);
+    } else {
+      setCine4DPhaseUids([]);
+      setCine4DPhaseIdx(0);
+      setCine4DPlaying(false);
+    }
+  }, [detected4DSeries]);
+
+  const cine4DSyncRef = useRef({
+    normZ: 0,
+    phaseUids: cine4DPhaseUids,
+    selectSeriesSync: handleSelectSeriesSync
+  });
+  cine4DSyncRef.current = {
+    normZ: volume.nz > 1 ? pos.z / (volume.nz - 1) : 0,
+    phaseUids: cine4DPhaseUids,
+    selectSeriesSync: handleSelectSeriesSync
+  };
+  const cine4DIdxRef = useRef(0);
+  cine4DIdxRef.current = cine4DPhaseIdx;
+
+  useEffect(() => {
+    if (!cine4DPlaying || cine4DPhaseUids.length < 2) return;
+    const ms = Math.max(120, Math.round(1000 / Math.max(0.5, cine4DFps)));
+    const id = window.setInterval(() => {
+      const uids = cine4DSyncRef.current.phaseUids;
+      if (uids.length < 2) return;
+      const next = (cine4DIdxRef.current + 1) % uids.length;
+      cine4DIdxRef.current = next;
+      setCine4DPhaseIdx(next);
+      cine4DSyncRef.current.selectSeriesSync(uids[next], cine4DSyncRef.current.normZ);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [cine4DPlaying, cine4DFps, cine4DPhaseUids.length]);
 
   // Multi-study Window Manager helpers (Weasis-style MDI tabs / tile / floating)
   const buildCurrentWindowSnapshot = useCallback(
@@ -1796,16 +1981,28 @@ export function App() {
     if (saved) {
       setLengths(saved.lengths);
       setAngles(saved.angles);
+      setCobbAngles(saved.cobbAngles ?? []);
+      setRecistMeasures(saved.recistMeasures ?? []);
       setRois(saved.rois);
       setProbes(saved.probes);
       setTextAnnotations(saved.textAnnotations);
+      setShutterBoxes(saved.shutterBoxes ?? []);
+      if (saved.keyImages && saved.keyImages.length > 0) {
+        setKeyImages((prev) => {
+          const others = prev.filter((k) => k.seriesUid !== key);
+          return [...others, ...saved.keyImages!];
+        });
+      }
       const maxId = Math.max(
         0,
         ...saved.lengths.map((x) => x.id),
         ...saved.angles.map((x) => x.id),
+        ...(saved.cobbAngles ?? []).map((x) => x.id),
+        ...(saved.recistMeasures ?? []).map((x) => x.id),
         ...saved.rois.map((x) => x.id),
         ...saved.probes.map((x) => x.id),
-        ...saved.textAnnotations.map((x) => x.id)
+        ...saved.textAnnotations.map((x) => x.id),
+        ...(saved.shutterBoxes ?? []).map((x) => x.id)
       );
       seqRef.current = maxId + 1;
       annotationOrderRef.current = [];
@@ -1813,9 +2010,12 @@ export function App() {
       annotationOrderRef.current = [];
       setLengths([]);
       setAngles([]);
+      setCobbAngles([]);
+      setRecistMeasures([]);
       setRois([]);
       setProbes([]);
       setTextAnnotations([]);
+      setShutterBoxes([]);
     }
     window.setTimeout(() => {
       hydratingAnnRef.current = false;
@@ -1863,6 +2063,69 @@ export function App() {
       }
 
       if (result.series.length === 0) {
+        const compList = result.companions ?? [];
+        const pdfList = result.encapsulatedPdfs ?? [];
+
+        if (pdfList.length > 0) {
+          for (const pdf of pdfList) {
+            const copy = new Uint8Array(pdf.pdfBytes.byteLength);
+            copy.set(pdf.pdfBytes);
+            const blob = new Blob([copy.buffer], { type: 'application/pdf' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${pdf.fileName.replace(/\.dcm$/i, '')}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            recordAudit('EXTRACT_ENCAPSULATED_PDF', pdf.fileName);
+          }
+          showToast(`PDF extraído de DICOM Encapsulated PDF (${pdfList.length} archivo(s))`);
+        }
+
+        if (compList.length > 0) {
+          const importedKinds: string[] = [];
+          const skippedKinds: string[] = [];
+          let segOffset = segments.reduce((m, s) => Math.max(m, s.id), 0) + 1;
+          for (const comp of compList) {
+            if (!hasStudy && comp.kind !== 'SR') {
+              skippedKinds.push(`${comp.fileName} (${comp.kind})`);
+              continue;
+            }
+            try {
+              const res = await importDicomCompanionBuffer(comp.buffer, volume, {
+                seriesUid: activeSeriesUid ?? volume.id,
+                existingMask: segMaskRef.current?.data ?? null,
+                startSegmentId: segOffset
+              });
+              if (res.kind !== 'UNKNOWN') {
+                if (res.kind === 'SEG') segOffset += res.data.segments.length;
+                handleCompanionImported(res, comp.fileName);
+                importedKinds.push(`${comp.fileName} (${res.kind})`);
+              }
+            } catch {
+              skippedKinds.push(`${comp.fileName} (error)`);
+            }
+          }
+          if (importedKinds.length > 0) {
+            setLoadMessage(`Objeto(s) DICOM importado(s): ${importedKinds.join(', ')}`);
+            showToast(`Importado: ${importedKinds.join(', ')}`);
+            if (importedKinds.some((k) => k.includes('(SR)') || k.includes('(RTSTRUCT)'))) {
+              openWeasisTools('companions');
+            }
+            return;
+          }
+          if (skippedKinds.length > 0) {
+            setLoadError(
+              `Archivo acompañante detectado (${skippedKinds.join(', ')}): carga primero un estudio DICOM base (CT/MR/PET) para asociarlo.`
+            );
+            return;
+          }
+        }
+
+        if (pdfList.length > 0) return;
+
         setLoadError(
           result.warnings[0] ||
             'No se encontraron cortes DICOM compatibles en los archivos seleccionados.'
@@ -2028,17 +2291,63 @@ export function App() {
         }
       }
 
+      // Auto-import any DICOM companions (SEG/SR/RTSTRUCT/GSPS/KOS) included in the same folder/ZIP/drop
+      if (result.companions && result.companions.length > 0) {
+        let segOffset = 1;
+        let runningMask: Uint8Array | null = null;
+        for (const comp of result.companions) {
+          try {
+            const res = await importDicomCompanionBuffer(comp.buffer, primary.volume, {
+              seriesUid: primary.seriesUid,
+              existingMask: runningMask,
+              startSegmentId: segOffset
+            });
+            if (res.kind === 'SEG') {
+              segOffset += res.data.segments.length;
+              const mask = segMaskRef.current ?? createSegmentationMask(primary.volume);
+              if (res.data.maskData.length === mask.data.length) {
+                mask.data.set(res.data.maskData);
+                mask.version += 1;
+                segMaskRef.current = mask;
+                runningMask = mask.data;
+                setSegMaskVersion(mask.version);
+                setSegments((prev) => [...prev, ...res.data.segments]);
+                setShowSegOverlay2D(true);
+              }
+            } else if (res.kind === 'SR') {
+              setImportedSrDocs((prev) => [...prev, res.data]);
+            } else if (res.kind === 'RTSTRUCT') {
+              setImportedRtRois((prev) => [...prev, ...res.data]);
+            } else if (res.kind === 'GSPS') {
+              if (typeof res.data.ww === 'number') setWW(res.data.ww);
+              if (typeof res.data.wl === 'number') setWL(res.data.wl);
+              if (typeof res.data.invert === 'boolean') setInvert(res.data.invert);
+              for (const l of res.data.lengths) handleAddLength(l);
+              for (const tAnn of res.data.texts) handleAddAnnotation(tAnn);
+            } else if (res.kind === 'KOS') {
+              setKeyImages((prev) => [...prev, ...res.data]);
+            }
+          } catch {
+            // Skip malformed companion silently while preserving primary series load
+          }
+        }
+      }
+
       const dupText = result.duplicateCount > 0 ? ` · ${result.duplicateCount} dup. omitidos` : '';
       const dirText =
         typeof result.dicomDirMatched === 'number'
           ? ` · DICOMDIR (${result.dicomDirMatched} ok${result.dicomDirMissing ? `, ${result.dicomDirMissing} falt.` : ''})`
+          : '';
+      const compText =
+        result.companions && result.companions.length > 0
+          ? ` · +${result.companions.length} obj. acompañante(s)`
           : '';
       const warnText =
         result.warnings.length > 0
           ? ` (${result.warnings.length} aviso(s): ${result.warnings[0]})`
           : '';
       setLoadMessage(
-        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${dupText}${dirText}${matchedRuleName}${warnText}`
+        `${result.series.length} serie(s) cargadas · Activa: ${primary.sliceCount} cortes (${primary.cols}×${primary.rows})${dupText}${dirText}${compText}${matchedRuleName}${warnText}`
       );
       recordAudit(
         'IMPORT_DICOM',
@@ -2183,6 +2492,7 @@ export function App() {
     setWindowMode('tabs');
     setMprCutMode('none');
     setCinePlaying(false);
+    setCine4DPlaying(false);
     setLocked(false);
     setLastSession(null);
     handleChangeSecurity({ ...security, loggedOut: true });
@@ -2496,6 +2806,7 @@ export function App() {
         if (commandPaletteOpen) setCommandPaletteOpen(false);
         else if (securityHubOpen) setSecurityHubOpen(false);
         else if (libraryModalOpen) setLibraryModalOpen(false);
+        else if (weasisModalOpen) setWeasisModalOpen(false);
         else if (advanced3DModalOpen) setAdvanced3DModalOpen(false);
         else if (aiQuantModalOpen) setAiQuantModalOpen(false);
         else if (onboardingOpen) setOnboardingOpen(false);
@@ -2503,6 +2814,7 @@ export function App() {
         else if (tagsModalOpen) setTagsModalOpen(false);
         else if (exportModalOpen) setExportModalOpen(false);
         else if (dicomWebModalOpen) setDicomWebModalOpen(false);
+        else if (specialToolsOpen) setSpecialToolsOpen(false);
         else if (tool3D !== 'orbit') setTool3D('orbit');
         else setLayout(enabled3DRef.current ? 'quad' : 'mprStrip');
         return;
@@ -2584,6 +2896,7 @@ export function App() {
         commandPaletteOpen ||
         securityHubOpen ||
         libraryModalOpen ||
+        weasisModalOpen ||
         advanced3DModalOpen ||
         aiQuantModalOpen ||
         onboardingOpen ||
@@ -2676,6 +2989,8 @@ export function App() {
     advanced3DModalOpen,
     aiQuantModalOpen,
     onboardingOpen,
+    weasisModalOpen,
+    specialToolsOpen,
     tagsModalOpen,
     exportModalOpen,
     dicomWebModalOpen,
@@ -2736,23 +3051,57 @@ export function App() {
   };
 
   const toolButtons: Array<{ id: ToolMode; label: string; icon: React.ReactNode; hint: string }> = [
-    { id: 'explore', label: 'Explorar', icon: <Crosshair className="w-4 h-4" />, hint: 'Mover cursor MPR sincronizado' },
-    { id: 'window', label: 'Ventana', icon: <Contrast className="w-4 h-4" />, hint: 'Arrastra ↔ WW / ↕ WL' },
-    { id: 'measure', label: 'Regla', icon: <Ruler className="w-4 h-4" />, hint: 'Distancia en mm (2 clics)' },
-    { id: 'angle', label: 'Ángulo', icon: <Triangle className="w-4 h-4" />, hint: 'Ángulo de 3 puntos (°)' },
-    { id: 'cobb', label: 'Cobb', icon: <Compass className="w-4 h-4" />, hint: 'Ángulo de Cobb (4 clics · 2 líneas)' },
-    { id: 'recist', label: 'RECIST', icon: <Plus className="w-4 h-4" />, hint: 'RECIST bidimensional perpendicular (3 clics)' },
-    { id: 'roi', label: 'ROI', icon: <SquareDashed className="w-4 h-4" />, hint: 'Media ± DE HU, área, perímetro e histograma' },
-    { id: 'probe', label: 'Sonda HU', icon: <Activity className="w-4 h-4" />, hint: 'Fijar marcador HU puntual' },
+    { id: 'explore', label: 'Explorar', icon: <Crosshair className="w-4 h-4" />, hint: 'Mover cursor MPR sincronizado (Q)' },
+    { id: 'window', label: 'Ventana', icon: <Contrast className="w-4 h-4" />, hint: 'Arrastra ↔ WW / ↕ WL (W)' },
+    { id: 'measure', label: 'Regla', icon: <Ruler className="w-4 h-4" />, hint: 'Distancia en mm · 2 clics (M)' },
+    { id: 'angle', label: 'Ángulo', icon: <Triangle className="w-4 h-4" />, hint: 'Ángulo de 3 puntos (°) (G)' },
+    { id: 'roi', label: 'ROI', icon: <SquareDashed className="w-4 h-4" />, hint: 'Media ± DE HU, área, perímetro e histograma (O/U)' },
+    { id: 'probe', label: 'Sonda HU', icon: <Activity className="w-4 h-4" />, hint: 'Fijar marcador HU puntual (P)' },
     { id: 'annotate', label: 'Anotar', icon: <MessageSquarePlus className="w-4 h-4" />, hint: 'Flecha, texto o marcador clínico' },
-    { id: 'magnifier', label: 'Lupa', icon: <ZoomIn className="w-4 h-4" />, hint: 'Lupa circular interactiva (2×–4×)' },
-    { id: 'shutter', label: 'Ocultar PHI', icon: <ShieldOff className="w-4 h-4" />, hint: 'Rectángulo negro sobre texto quemado (se graba al exportar)' },
-    { id: 'calibrate', label: 'Calibrar', icon: <Scale className="w-4 h-4" />, hint: 'Calibración espacial manual (mm)' },
-    { id: 'segment', label: 'Aislar', icon: <Pipette className="w-4 h-4" />, hint: 'Aislar órgano o vaso por clic (Region Growing 3D)' },
+    { id: 'magnifier', label: 'Lupa', icon: <ZoomIn className="w-4 h-4" />, hint: 'Lupa circular interactiva (2×–4×, Shift+Rueda)' },
+    { id: 'segment', label: 'Aislar', icon: <Pipette className="w-4 h-4" />, hint: 'Aislar órgano o vaso por clic (Region Growing 3D) (S)' },
     { id: 'brush', label: 'Pincel', icon: <Brush className="w-4 h-4" />, hint: 'Pintar máscara 2D manual' },
-    { id: 'pan', label: 'Desplazar', icon: <Move className="w-4 h-4" />, hint: 'Mover imagen' },
-    { id: 'zoom', label: 'Zoom', icon: <Search className="w-4 h-4" />, hint: 'Arrastra ↕ o Ctrl+rueda' }
+    { id: 'pan', label: 'Desplazar', icon: <Move className="w-4 h-4" />, hint: 'Mover imagen (D)' },
+    { id: 'zoom', label: 'Zoom', icon: <Search className="w-4 h-4" />, hint: 'Arrastra ↕ o Ctrl+rueda (Z)' }
   ];
+
+  const specialToolItems: Array<{
+    id: ToolMode;
+    label: string;
+    short: string;
+    icon: React.ReactNode;
+    desc: string;
+  }> = [
+    {
+      id: 'cobb',
+      label: 'Ángulo de Cobb',
+      short: 'Cobb',
+      icon: <Compass className="w-4 h-4" />,
+      desc: '4 clics: traza 2 rectas sobre platillos vertebrales para medir escoliosis/cifosis.'
+    },
+    {
+      id: 'recist',
+      label: 'RECIST 1.1',
+      short: 'RECIST',
+      icon: <Plus className="w-4 h-4" />,
+      desc: '3 clics: eje largo de lesión + diámetro corto perpendicular automático.'
+    },
+    {
+      id: 'calibrate',
+      label: 'Calibrar escala',
+      short: 'Calibrar',
+      icon: <Scale className="w-4 h-4" />,
+      desc: '2 clics sobre referencia conocida (mm) para recalibrar PixelSpacing.'
+    },
+    {
+      id: 'shutter',
+      label: 'Ocultar PHI',
+      short: 'Ocultar PHI',
+      icon: <ShieldOff className="w-4 h-4" />,
+      desc: 'Arrastra rectángulo negro sobre texto quemado; se graba al exportar ZIP/DICOMDIR.'
+    }
+  ];
+  const activeSpecialTool = specialToolItems.find((s) => s.id === tool) ?? null;
 
   const handle3DPreset = useCallback((presetId: TransferPreset3DId) => {
     const meta = TRANSFER_PRESETS_3D.find((p) => p.id === presetId);
@@ -2810,7 +3159,6 @@ export function App() {
             type: 'item',
             id: 'import-companions',
             label: 'Importar DICOM SEG / SR / RTSTRUCT / GSPS / KOS…',
-            disabled: !hasStudy,
             onSelect: () => openWeasisTools('companions')
           },
           { type: 'separator' },
@@ -4309,7 +4657,10 @@ export function App() {
                   key={tb.id}
                   type="button"
                   title={tb.hint}
-                  onClick={() => setTool(tb.id)}
+                  onClick={() => {
+                    setTool(tb.id);
+                    setSpecialToolsOpen(false);
+                  }}
                   className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#24406F]/15 text-[#3F5F8F] border border-[#24406F]/60'
@@ -4321,6 +4672,61 @@ export function App() {
                 </button>
               );
             })}
+
+            {/* Specialized 2D Clinical Tools Menu (Cobb, RECIST, Calibrate, PHI Shutter) */}
+            <div ref={specialToolsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setSpecialToolsOpen((v) => !v)}
+                title="Herramientas clínicas especializadas: Cobb, RECIST 1.1, Calibrar escala, Ocultar PHI"
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-[12.5px] font-medium border transition-colors whitespace-nowrap ${
+                  activeSpecialTool
+                    ? 'bg-[#24406F]/15 text-[#24406F] border-[#24406F]/60 font-semibold'
+                    : 'text-[#6A6E78] hover:text-[#191C24] hover:bg-[#E4E0D5]/70 border-transparent'
+                }`}
+              >
+                {activeSpecialTool ? activeSpecialTool.icon : <Compass className="w-4 h-4" />}
+                <span>{activeSpecialTool ? activeSpecialTool.short : 'Especiales'}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-75" />
+              </button>
+
+              {specialToolsOpen && (
+                <div className="fixed z-50 mt-1.5 w-72 rounded-lg border border-[#C8C2B4] bg-[#FBFAF6] shadow-2xl p-1.5 space-y-1">
+                  <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6A6E78] border-b border-[#DEDAD0]">
+                    Medición y privacidad avanzada
+                  </div>
+                  {specialToolItems.map((st) => {
+                    const isCur = tool === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          setTool(st.id);
+                          setSpecialToolsOpen(false);
+                        }}
+                        className={`w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-md transition-colors ${
+                          isCur
+                            ? 'bg-[#24406F]/12 text-[#191C24] border border-[#24406F]/40'
+                            : 'hover:bg-[#EFECE3] text-[#3A3D45] border border-transparent'
+                        }`}
+                      >
+                        <span className="mt-0.5 text-[#24406F] shrink-0">{st.icon}</span>
+                        <span className="min-w-0">
+                          <span className="block text-[12.5px] font-semibold text-[#191C24]">
+                            {st.label}
+                          </span>
+                          <span className="block text-[11px] text-[#6A6E78] leading-snug">
+                            {st.desc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {tool === 'roi' && (
               <div className="inline-flex items-center gap-0.5 bg-[#F1F0EA] border border-[#0E8A63]/35 rounded-md p-0.5 shrink-0">
                 {(
@@ -4408,6 +4814,16 @@ export function App() {
                 >
                   1 corte
                 </button>
+                {shutterBoxes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShutterBoxes([])}
+                    title="Eliminar todos los rectángulos PHI"
+                    className="px-1.5 py-1 rounded text-[11.5px] font-medium text-rose-700 hover:bg-rose-100"
+                  >
+                    Limpiar ({shutterBoxes.length})
+                  </button>
+                )}
               </div>
             )}
           </nav>
@@ -4606,6 +5022,18 @@ export function App() {
         onWindowModeChange={handleWindowModeChange}
         onToggleSyncScroll={() => setSyncMultiScroll((v) => !v)}
         onCascadeFloating={handleCascadeFloating}
+        cine4DInfo={
+          cine4DPhaseUids.length >= 2
+            ? {
+                playing: cine4DPlaying,
+                phaseIdx: cine4DPhaseIdx,
+                totalPhases: cine4DPhaseUids.length,
+                fps: cine4DFps,
+                onTogglePlay: () => setCine4DPlaying((v) => !v),
+                onOpen4D: () => openWeasisTools('cine4d')
+              }
+            : null
+        }
       />
 
       {/* ======= Main Workstation Split Console ======= */}
@@ -5374,8 +5802,10 @@ export function App() {
                     onAddCobb={handleAddCobb}
                     onAddRecist={handleAddRecist}
                     onAddShutter={handleAddShutter}
+                    onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((x) => x.id !== id))}
                     onCalibrateLine={handleCalibrateLine}
                     onResetCalibration={handleResetCalibration}
+                    onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
                   />
                 </div>
@@ -5449,8 +5879,10 @@ export function App() {
                     onAddCobb={handleAddCobb}
                     onAddRecist={handleAddRecist}
                     onAddShutter={handleAddShutter}
+                    onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((x) => x.id !== id))}
                     onCalibrateLine={handleCalibrateLine}
                     onResetCalibration={handleResetCalibration}
+                    onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
                   />
                 </div>
@@ -5524,8 +5956,10 @@ export function App() {
                     onAddCobb={handleAddCobb}
                     onAddRecist={handleAddRecist}
                     onAddShutter={handleAddShutter}
+                    onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((x) => x.id !== id))}
                     onCalibrateLine={handleCalibrateLine}
                     onResetCalibration={handleResetCalibration}
+                    onMagnifierZoomChange={setMagnifierZoom}
                     onToggleKeyImage={handleToggleKeyImage}
                   />
                 </div>
@@ -6082,15 +6516,20 @@ export function App() {
                 Selecciona Regla, Ángulo, ROI o Sonda HU en la barra superior para medir sobre cualquier vista 2D.
               </p>
             ) : (
-              <div className="space-y-1.5 max-h-56 overflow-y-auto thin-scroll">
+              <div className="space-y-1.5 max-h-64 overflow-y-auto thin-scroll">
                 {lengths.map((m) => (
                   <div
                     key={`l-${m.id}`}
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-[#3A3D45] truncate">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(m.view, m.slice)}
+                      className="text-[#3A3D45] hover:text-[#24406F] truncate text-left flex-1"
+                      title="Ir al corte de esta medición"
+                    >
                       L{m.id} · {m.view} #{m.slice + 1}
-                    </span>
+                    </button>
                     <span className="font-mono text-[#8A5A12] font-semibold">{m.mm.toFixed(1)} mm</span>
                     <button
                       type="button"
@@ -6107,13 +6546,67 @@ export function App() {
                     key={`a-${a.id}`}
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-[#3A3D45] truncate">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(a.view, a.slice)}
+                      className="text-[#3A3D45] hover:text-[#24406F] truncate text-left flex-1"
+                    >
                       A{a.id} · {a.view} #{a.slice + 1}
-                    </span>
+                    </button>
                     <span className="font-mono text-[#2A6A8A] font-semibold">{a.deg.toFixed(1)}°</span>
                     <button
                       type="button"
                       onClick={() => setAngles((prev) => prev.filter((x) => x.id !== a.id))}
+                      className="text-[#8A8C92] hover:text-[#B44343]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+
+                {cobbAngles.map((c) => (
+                  <div
+                    key={`cobb-${c.id}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-cyan-700/25 text-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(c.view, c.slice)}
+                      className="text-[#0E7490] hover:underline truncate text-left flex-1 font-medium"
+                      title="Ir al corte del ángulo de Cobb"
+                    >
+                      Cobb{c.id} · {c.view} #{c.slice + 1}
+                    </button>
+                    <span className="font-mono text-[#0E7490] font-semibold">{c.deg.toFixed(1)}°</span>
+                    <button
+                      type="button"
+                      onClick={() => setCobbAngles((prev) => prev.filter((x) => x.id !== c.id))}
+                      className="text-[#8A8C92] hover:text-[#B44343]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+
+                {recistMeasures.map((rec) => (
+                  <div
+                    key={`rec-${rec.id}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-pink-700/25 text-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(rec.view, rec.slice)}
+                      className="text-[#BE185D] hover:underline truncate text-left flex-1 font-medium"
+                      title="Ir al corte de la medición RECIST"
+                    >
+                      RECIST{rec.id} · {rec.view} #{rec.slice + 1}
+                    </button>
+                    <span className="font-mono text-[#BE185D] font-semibold text-[12.5px]">
+                      {rec.longMm.toFixed(1)}×{rec.shortMm.toFixed(1)} mm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRecistMeasures((prev) => prev.filter((x) => x.id !== rec.id))}
                       className="text-[#8A8C92] hover:text-[#B44343]"
                     >
                       ×
@@ -6129,9 +6622,13 @@ export function App() {
                       className="px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm space-y-0.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#0F7A5A] font-medium truncate">
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToPlaneSlice(r.view, r.slice)}
+                          className="text-[#0F7A5A] hover:underline font-medium truncate text-left"
+                        >
                           ROI{r.id} ({r.shape}) · {r.view} #{r.slice + 1}
-                        </span>
+                        </button>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {r.histogram && (
                             <button
@@ -6171,9 +6668,13 @@ export function App() {
                     key={`p-${p.id}`}
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-[#3A3D45] truncate">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(p.view, p.slice)}
+                      className="text-[#3A3D45] hover:text-[#24406F] truncate text-left flex-1"
+                    >
                       Sonda{p.id} · {p.view} #{p.slice + 1}
-                    </span>
+                    </button>
                     <span className="font-mono text-[#5B4A9A] font-semibold">{Math.round(p.hu)} HU</span>
                     <button
                       type="button"
@@ -6190,9 +6691,13 @@ export function App() {
                     key={`t-${t.id}`}
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#F6F3EC] border border-[#DEDAD0] text-sm"
                   >
-                    <span className="text-[#8A5A12] truncate">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(t.view, t.slice)}
+                      className="text-[#8A5A12] hover:underline truncate text-left flex-1"
+                    >
                       N{t.id} · {t.label} ({t.view} #{t.slice + 1})
-                    </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -6204,6 +6709,90 @@ export function App() {
                     </button>
                   </div>
                 ))}
+
+                {shutterBoxes.map((sb) => (
+                  <div
+                    key={`sb-${sb.id}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-rose-50 border border-rose-200 text-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToPlaneSlice(sb.view, sb.slice)}
+                      className="text-rose-900 hover:underline truncate text-left flex-1 font-medium"
+                      title="Ir al plano del rectángulo PHI"
+                    >
+                      PHI{sb.id} · {sb.view} {sb.applyAllSlices ? '(todos)' : `#${sb.slice + 1}`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShutterBoxes((prev) => prev.filter((x) => x.id !== sb.id))}
+                      className="text-rose-600 hover:text-rose-900 shrink-0"
+                      title="Eliminar shutter PHI"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {keyImages.length > 0 && (
+              <div className="pt-2 border-t border-[#DEDAD0]/70 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold text-[#8A5A12] inline-flex items-center gap-1">
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-600" />
+                    Imágenes clave ({keyImages.length})
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const added = handleAttachKeyImagesToSnapshots();
+                        setExportModalOpen(true);
+                        if (added > 0) showToast(`${added} imagen(es) clave añadidas al PDF`);
+                      }}
+                      className="text-[11.5px] font-medium text-[#24406F] hover:underline"
+                    >
+                      Al PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openWeasisTools('kos')}
+                      className="text-[11.5px] font-medium text-[#6A6E78] hover:text-[#191C24]"
+                    >
+                      DICOM+
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {keyImages.map((ki) => (
+                    <span
+                      key={ki.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-950 text-[11.5px] font-mono"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWW(ki.ww);
+                          setWL(ki.wl);
+                          handleJumpToPlaneSlice(ki.view, ki.slice);
+                        }}
+                        title={ki.note ? `${ki.note} · Clic para ir` : 'Ir al corte marcado'}
+                        className="hover:underline"
+                      >
+                        {ki.view.slice(0, 2).toUpperCase()}#{ki.slice + 1}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setKeyImages((prev) => prev.filter((x) => x.id !== ki.id))}
+                        className="text-amber-700 hover:text-rose-700"
+                        title="Quitar imagen clave"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </section>
@@ -6254,14 +6843,18 @@ export function App() {
           measurements3D={measurements3D}
           lengths={lengths}
           angles={angles}
+          cobbAngles={cobbAngles}
+          recistMeasures={recistMeasures}
           rois={rois}
           probes={probes}
           textAnnotations={textAnnotations}
           segments={segments}
           comparisonDeltas={comparisonDeltas}
           snapshots={snapshots}
+          keyImages={keyImages}
           onToggleAnonymize={() => setAnonymize((v) => !v)}
           onCaptureActiveSnapshot={handleCaptureActiveSnapshot}
+          onAttachKeyImagesToSnapshots={handleAttachKeyImagesToSnapshots}
           onRemoveSnapshot={handleRemoveSnapshot}
           onCaptureActiveDataUrl={captureActiveDataUrl}
           onAudit={recordAudit}
@@ -6281,6 +6874,10 @@ export function App() {
           measurements3D={measurements3D}
           onChangeMeasurements3D={setMeasurements3D}
           onJumpToVoxel={(pt) => setPos(pt)}
+          onEnsureMask={() => ensureSegMask(volume).data}
+          onEnable3D={() => {
+            handleEnable3D(layout === 'mprStrip' ? 'quad' : layout);
+          }}
           onMaskMutated={() => {
             if (!segMaskRef.current) {
               ensureSegMask(volume);
@@ -6447,6 +7044,14 @@ export function App() {
         }
         onRasterizeRtRoi={handleRasterizeRtRoi}
         onClearSrDocs={() => setImportedSrDocs([])}
+        cine4DPlaying={cine4DPlaying}
+        cine4DFps={cine4DFps}
+        cine4DPhaseUids={cine4DPhaseUids}
+        cine4DPhaseIdx={cine4DPhaseIdx}
+        onCine4DPlayingChange={setCine4DPlaying}
+        onCine4DFpsChange={setCine4DFps}
+        onCine4DPhaseUidsChange={setCine4DPhaseUids}
+        onCine4DPhaseIdxChange={setCine4DPhaseIdx}
         onSelectSeriesSync={handleSelectSeriesSync}
         petSuvParams={petSuvParams}
         onPetSuvParamsChange={setPetSuvParams}
@@ -6460,6 +7065,16 @@ export function App() {
         shutterBoxes={shutterBoxes}
         onDeleteShutter={(id) => setShutterBoxes((prev) => prev.filter((s) => s.id !== id))}
         onImportXmlBundle={handleImportXmlBundle}
+        onOpenDicomFiles={(files) => {
+          void handleFilesSelected(files, { openInNewWindow: hasStudy, sourceLabel: 'Dicomizer' });
+        }}
+        onAttachKeyImagesToReport={() => {
+          const added = handleAttachKeyImagesToSnapshots();
+          setWeasisModalOpen(false);
+          setExportModalOpen(true);
+          if (added > 0) showToast(`${added} imagen(es) clave añadidas al informe PDF`);
+        }}
+        onOpenExportModal={() => setExportModalOpen(true)}
         onAudit={recordAudit}
       />
     </div>
