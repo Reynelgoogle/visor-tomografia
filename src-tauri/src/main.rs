@@ -30,13 +30,83 @@ fn save_timing_log(window_load_ms: u64) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-use tauri::Manager;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// Muestra y enfoca la ventana principal cuando React completó el primer montaje.
 #[tauri::command]
 fn show_main_window(window: tauri::WebviewWindow) -> Result<(), String> {
     let _ = window.show();
     let _ = window.set_focus();
+    Ok(())
+}
+
+/// Alterna o fija el modo pantalla completa nativo de la ventana actual (principal o desacoplada).
+#[tauri::command]
+fn toggle_window_fullscreen(
+    window: tauri::WebviewWindow,
+    fullscreen: Option<bool>,
+) -> Result<bool, String> {
+    let current = window.is_fullscreen().unwrap_or(false);
+    let target = fullscreen.unwrap_or(!current);
+    window.set_fullscreen(target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
+/// Abre una ventana nativa independiente (multi-monitor) cargando index.html con el canal desacoplado.
+/// Debe ser `async` en Windows para evitar deadlock de WebView2 al construir WebviewWindow desde un comando.
+#[tauri::command]
+async fn open_detached_window(
+    app: tauri::AppHandle,
+    label: String,
+    title: String,
+    channel_id: String,
+    width: f64,
+    height: f64,
+    fullscreen: bool,
+) -> Result<(), String> {
+    let safe_label_raw: String = label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let safe_label = if safe_label_raw.is_empty() {
+        "detached-view".to_string()
+    } else if safe_label_raw.starts_with("detached-") {
+        safe_label_raw
+    } else {
+        format!("detached-{safe_label_raw}")
+    };
+
+    if let Some(existing) = app.get_webview_window(&safe_label) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        if fullscreen {
+            let _ = existing.set_fullscreen(true);
+        }
+        return Ok(());
+    }
+
+    let safe_channel: String = channel_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let init_script = format!("window.__VISOR_DETACHED_CHANNEL__ = \"{safe_channel}\";");
+
+    let win = WebviewWindowBuilder::new(
+        &app,
+        &safe_label,
+        WebviewUrl::App(std::path::PathBuf::from("index.html")),
+    )
+    .title(&title)
+    .inner_size(width.max(640.0), height.max(480.0))
+    .min_inner_size(560.0, 420.0)
+    .resizable(true)
+    .visible(true)
+    .fullscreen(fullscreen)
+    .initialization_script(&init_script)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_focus();
     Ok(())
 }
 
@@ -60,6 +130,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             save_timing_log,
             show_main_window,
+            toggle_window_fullscreen,
+            open_detached_window,
             pacs::pacs_c_echo,
             pacs::pacs_c_find,
             pacs::pacs_c_move,
