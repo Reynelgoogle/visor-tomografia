@@ -61,6 +61,8 @@ import { StudyWorkspaceBar } from './components/StudyWorkspaceBar';
 import { Viewport2D } from './components/Viewport2D';
 import type { WeasisModalTab } from './components/WeasisToolsModal';
 
+import type { FeatureActionEntry } from './components/HelpCatalogModal';
+
 const Advanced3DModal = lazy(() =>
   import('./components/Advanced3DModal').then((m) => ({ default: m.Advanced3DModal }))
 );
@@ -84,6 +86,9 @@ const ExportReportModal = lazy(() =>
 );
 const FusionView = lazy(() =>
   import('./components/FusionView').then((m) => ({ default: m.FusionView }))
+);
+const HelpCatalogModal = lazy(() =>
+  import('./components/HelpCatalogModal').then((m) => ({ default: m.HelpCatalogModal }))
 );
 const MultiWindowGrid = lazy(() =>
   import('./components/MultiWindowGrid').then((m) => ({ default: m.MultiWindowGrid }))
@@ -496,7 +501,15 @@ export function App() {
   const [advanced3DModalOpen, setAdvanced3DModalOpen] = useState<boolean>(false);
   const [aiQuantModalOpen, setAiQuantModalOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [helpCatalogOpen, setHelpCatalogOpen] = useState<boolean>(false);
+  const [helpCatalogInitialQuery, setHelpCatalogInitialQuery] = useState<string>('');
+  const [helpCatalogFeatureId, setHelpCatalogFeatureId] = useState<string | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
+  const openHelpCatalog = useCallback((featureId: string | null = null, query = '') => {
+    setHelpCatalogFeatureId(featureId);
+    setHelpCatalogInitialQuery(query);
+    setHelpCatalogOpen(true);
+  }, []);
   const [securityHubOpen, setSecurityHubOpen] = useState<boolean>(false);
   const [securityHubTab, setSecurityHubTab] = useState<SecurityHubTab>('security');
   const [hangingRules, setHangingRules] = useState<HangingProtocolRule[]>(() =>
@@ -3431,7 +3444,11 @@ export function App() {
 
       if (ev.key === 'F1') {
         ev.preventDefault();
-        openOptions('shortcuts');
+        if (ev.shiftKey) {
+          openHelpCatalog();
+        } else {
+          openOptions('shortcuts');
+        }
         return;
       }
       if (ev.key === 'F11') {
@@ -3460,6 +3477,7 @@ export function App() {
 
       if (ev.key === 'Escape') {
         if (commandPaletteOpen) setCommandPaletteOpen(false);
+        else if (helpCatalogOpen) setHelpCatalogOpen(false);
         else if (securityHubOpen) setSecurityHubOpen(false);
         else if (libraryModalOpen) setLibraryModalOpen(false);
         else if (weasisModalOpen) setWeasisModalOpen(false);
@@ -4918,6 +4936,21 @@ export function App() {
         items: [
           {
             type: 'item',
+            id: 'help-full-catalog',
+            label: 'Guía completa de funciones (¿Para qué sirve cada una?)…',
+            shortcut: 'Shift+F1',
+            onSelect: () => openHelpCatalog()
+          },
+          {
+            type: 'item',
+            id: 'help-search-fn',
+            label: 'Buscar una función específica…',
+            shortcut: shortcuts.commandPalette,
+            onSelect: () => setCommandPaletteOpen(true)
+          },
+          { type: 'separator' },
+          {
+            type: 'item',
             id: 'help-onboarding',
             label: 'Asistente de inicio rápido…',
             onSelect: () => setOnboardingOpen(true)
@@ -4993,6 +5026,7 @@ export function App() {
       recordAudit,
       handleDownloadActivePng,
       openOptions,
+      openHelpCatalog,
       handleExitApp,
       handleUndoSculpt,
       handleRestoreSculpt,
@@ -5054,6 +5088,189 @@ export function App() {
     [loadedSeries, activeSeriesUid]
   );
 
+  const featureActions = useMemo<Record<string, FeatureActionEntry>>(
+    () => ({
+      'open-files': { onRun: () => fileInputRef.current?.click() },
+      'open-folder': { onRun: () => folderInputRef.current?.click() },
+      'open-library': { onRun: () => setLibraryModalOpen(true) },
+      'save-library': {
+        disabled: !hasStudy,
+        onRun: () => void handleSaveCurrentToLibrary()
+      },
+      'open-pacs': { onRun: () => setDicomWebModalOpen(true) },
+      'import-companions-cmd': {
+        disabled: !hasStudy,
+        onRun: () => openWeasisTools('companions')
+      },
+      'dicomizer-cmd': { onRun: () => openWeasisTools('dicomizer') },
+      'tool-explore': { disabled: !hasStudy, onRun: () => setTool('explore') },
+      'tool-window': { disabled: !hasStudy, onRun: () => setTool('window') },
+      'window-presets': {
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showLeftPanel: true });
+          showToast('Elige un preset HU (Pulmón, Hueso, Abdomen, Cerebro…) en el panel izquierdo');
+        }
+      },
+      'auto-window': { disabled: !hasStudy, onRun: () => handleAutoWindow() },
+      'invert-gray': { disabled: !hasStudy, onRun: () => setInvert((v) => !v) },
+      'mpr-proj': {
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showLeftPanel: true });
+          setProjMode((prev) => (prev === 'thin' ? 'mip' : 'thin'));
+        }
+      },
+      'oblique-mpr': {
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showLeftPanel: true });
+          showToast('Ajusta la inclinación oblicua en el panel izquierdo');
+        }
+      },
+      'lut-2d': {
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showLeftPanel: true });
+          showToast('Selecciona un mapa de color 2D (LUT) en el panel izquierdo');
+        }
+      },
+      'tool-pan': { disabled: !hasStudy, onRun: () => setTool('pan') },
+      'tool-zoom': { disabled: !hasStudy, onRun: () => setTool('zoom') },
+      'toggle-cine': { disabled: !hasStudy, onRun: () => setCinePlaying((v) => !v) },
+      'tool-measure': { disabled: !hasStudy, onRun: () => setTool('measure') },
+      'tool-angle': { disabled: !hasStudy, onRun: () => setTool('angle') },
+      'tool-cobb': { disabled: !hasStudy, onRun: () => setTool('cobb') },
+      'tool-recist': { disabled: !hasStudy, onRun: () => setTool('recist') },
+      'tool-roi-e': {
+        disabled: !hasStudy,
+        onRun: () => {
+          setRoiShape('ellipse');
+          setTool('roi');
+        }
+      },
+      'tool-probe': { disabled: !hasStudy, onRun: () => setTool('probe') },
+      'tool-annotate': {
+        disabled: !hasStudy,
+        onRun: () => {
+          setAnnotationKind('arrow');
+          setTool('annotate');
+        }
+      },
+      'tool-magnifier': { disabled: !hasStudy, onRun: () => setTool('magnifier') },
+      'tool-shutter': { disabled: !hasStudy, onRun: () => setTool('shutter') },
+      'tool-calibrate': { disabled: !hasStudy, onRun: () => setTool('calibrate') },
+      'copy-last-measure': {
+        disabled: !hasStudy || (lengths.length === 0 && rois.length === 0),
+        onRun: () => handleCopyLastMeasurement()
+      },
+      'toggle-3d': {
+        disabled: !hasStudy,
+        onRun: () => {
+          if (enabled3D) handleDisable3D();
+          else handleEnable3D('quad');
+        }
+      },
+      'mode-3d': {
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          updatePrefs({ showRightPanel: true });
+        }
+      },
+      'preset-3d': {
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          updatePrefs({ showRightPanel: true });
+        }
+      },
+      't3d-erase': {
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          setTool3D('eraseInside');
+        }
+      },
+      't3d-table': {
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          handleRemoveTable();
+        }
+      },
+      'tool-segment': {
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showRightPanel: true });
+          setTool('segment');
+        }
+      },
+      'clip-box-3d': {
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          updatePrefs({ showRightPanel: true });
+          setSettings3D((prev) => ({ ...prev, showClipBox: true }));
+        }
+      },
+      'layout-compare': { disabled: !hasStudy, onRun: () => setLayout('compare') },
+      'layout-fusion': { disabled: !hasStudy, onRun: () => setLayout('fusion') },
+      'adv-3d': { disabled: !hasStudy, onRun: () => setAdvanced3DModalOpen(true) },
+      'ai-quant': { disabled: !hasStudy, onRun: () => setAiQuantModalOpen(true) },
+      'petsuv-cmd': { disabled: !hasStudy, onRun: () => openWeasisTools('petsuv') },
+      'kos-cmd': { disabled: !hasStudy, onRun: () => openWeasisTools('kos') },
+      'cine4d-cmd': {
+        disabled: loadedSeries.length < 2,
+        onRun: () => openWeasisTools('cine4d')
+      },
+      'new-study-win-cmd': { onRun: () => newWindowFileInputRef.current?.click() },
+      'win-detach-view': {
+        disabled: !hasStudy,
+        onRun: () => {
+          void handleDetachView(activeView);
+        }
+      },
+      fullscreen: { onRun: () => void handleToggleFullscreen() },
+      'toggle-focus': { onRun: () => handleToggleFocusMode() },
+      'export-report': { disabled: !hasStudy, onRun: () => setExportModalOpen(true) },
+      'save-png': { disabled: !hasStudy, onRun: () => handleDownloadActivePng() },
+      'export-zip-dicomdir': { disabled: !hasStudy, onRun: () => openWeasisTools('zip') },
+      'dicom-tags': { disabled: !hasStudy, onRun: () => setTagsModalOpen(true) },
+      'clinic-anon': {
+        onRun: () => setAnonymize((v) => !v)
+      },
+      'lock-now': { disabled: !hasStudy, onRun: () => handleLockSession('manual') },
+      'security-hub': { onRun: () => openSecurityHub('security') },
+      'hanging-protocols': { onRun: () => openSecurityHub('hanging') },
+      'shortcuts-cfg': { onRun: () => openSecurityHub('shortcuts') },
+      'diag-perf': { onRun: () => openSecurityHub('diagnostics') }
+    }),
+    [
+      hasStudy,
+      loadedSeries.length,
+      lengths.length,
+      rois.length,
+      enabled3D,
+      activeView,
+      handleSaveCurrentToLibrary,
+      openWeasisTools,
+      updatePrefs,
+      showToast,
+      handleAutoWindow,
+      handleCopyLastMeasurement,
+      handleDisable3D,
+      handleEnable3D,
+      handleRemoveTable,
+      handleDetachView,
+      handleToggleFullscreen,
+      handleToggleFocusMode,
+      handleDownloadActivePng,
+      handleLockSession,
+      openSecurityHub
+    ]
+  );
+
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
       {
@@ -5089,6 +5306,157 @@ export function App() {
         category: 'PACS',
         label: 'Conectar DICOMweb / PACS DIMSE / Worklist',
         onRun: () => setDicomWebModalOpen(true)
+      },
+      {
+        id: 'tool-explore',
+        category: 'MPR y Ventana',
+        label: 'Explorar / Cursor MPR sincronizado',
+        shortcut: 'Q',
+        disabled: !hasStudy,
+        onRun: () => setTool('explore')
+      },
+      {
+        id: 'tool-window',
+        category: 'MPR y Ventana',
+        label: 'Ventana y Nivel (WW / WL)',
+        shortcut: 'W',
+        disabled: !hasStudy,
+        onRun: () => setTool('window')
+      },
+      {
+        id: 'auto-window',
+        category: 'MPR y Ventana',
+        label: 'Ventana automática (Auto HU)',
+        shortcut: 'A',
+        disabled: !hasStudy,
+        onRun: () => handleAutoWindow()
+      },
+      {
+        id: 'invert-gray',
+        category: 'MPR y Ventana',
+        label: 'Invertir escala de grises',
+        shortcut: 'I',
+        disabled: !hasStudy,
+        onRun: () => setInvert((v) => !v)
+      },
+      {
+        id: 'toggle-cine',
+        category: 'MPR y Ventana',
+        label: cinePlaying ? 'Pausar reproducción Cine' : 'Reproducir Cine automática de cortes',
+        shortcut: 'Espacio',
+        disabled: !hasStudy,
+        onRun: () => setCinePlaying((v) => !v)
+      },
+      {
+        id: 'tool-measure',
+        category: 'Mediciones 2D',
+        label: 'Regla (Distancia lineal en mm)',
+        shortcut: 'M',
+        disabled: !hasStudy,
+        onRun: () => setTool('measure')
+      },
+      {
+        id: 'tool-angle',
+        category: 'Mediciones 2D',
+        label: 'Ángulo clínico (3 puntos)',
+        shortcut: 'G',
+        disabled: !hasStudy,
+        onRun: () => setTool('angle')
+      },
+      {
+        id: 'tool-cobb',
+        category: 'Mediciones 2D',
+        label: 'Ángulo de Cobb (escoliosis / columna)',
+        disabled: !hasStudy,
+        onRun: () => setTool('cobb')
+      },
+      {
+        id: 'tool-recist',
+        category: 'Mediciones 2D',
+        label: 'RECIST 1.1 bidimensional (oncología)',
+        disabled: !hasStudy,
+        onRun: () => setTool('recist')
+      },
+      {
+        id: 'tool-roi-e',
+        category: 'Mediciones 2D',
+        label: 'ROI Elíptica + Densidad HU / Histograma',
+        shortcut: 'O',
+        disabled: !hasStudy,
+        onRun: () => {
+          setRoiShape('ellipse');
+          setTool('roi');
+        }
+      },
+      {
+        id: 'tool-probe',
+        category: 'Mediciones 2D',
+        label: 'Sonda HU puntual',
+        shortcut: 'P',
+        disabled: !hasStudy,
+        onRun: () => setTool('probe')
+      },
+      {
+        id: 'tool-annotate',
+        category: 'Mediciones 2D',
+        label: 'Anotaciones clínicas (Flecha / Texto)',
+        disabled: !hasStudy,
+        onRun: () => {
+          setAnnotationKind('arrow');
+          setTool('annotate');
+        }
+      },
+      {
+        id: 'tool-magnifier',
+        category: 'Mediciones 2D',
+        label: 'Lupa circular interactiva (2×–4×)',
+        disabled: !hasStudy,
+        onRun: () => setTool('magnifier')
+      },
+      {
+        id: 'tool-shutter',
+        category: 'Mediciones 2D',
+        label: 'Shutter PHI (ocultar texto quemado en píxeles)',
+        disabled: !hasStudy,
+        onRun: () => setTool('shutter')
+      },
+      {
+        id: 'tool-calibrate',
+        category: 'Mediciones 2D',
+        label: 'Calibración espacial manual (mm)',
+        disabled: !hasStudy,
+        onRun: () => setTool('calibrate')
+      },
+      {
+        id: 'tool-segment',
+        category: '3D y Segmentación',
+        label: 'Aislar órgano / vaso (Segmentación 3D por clic)',
+        shortcut: 'S',
+        disabled: !hasStudy,
+        onRun: () => {
+          updatePrefs({ showRightPanel: true });
+          setTool('segment');
+        }
+      },
+      {
+        id: 't3d-erase',
+        category: '3D y Segmentación',
+        label: 'Tijera 3D (Cortar lazo dentro)',
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          setTool3D('eraseInside');
+        }
+      },
+      {
+        id: 't3d-table',
+        category: '3D y Segmentación',
+        label: 'Quitar mesa del tomógrafo en 3D',
+        disabled: !hasStudy,
+        onRun: () => {
+          handleEnable3D('quad');
+          handleRemoveTable();
+        }
       },
       {
         id: 'layout-mpr',
@@ -5143,11 +5511,27 @@ export function App() {
         onRun: () => setExportModalOpen(true)
       },
       {
+        id: 'save-png',
+        category: 'Exportación',
+        label: 'Guardar PNG instantáneo de vista activa',
+        shortcut: 'Ctrl+S',
+        disabled: !hasStudy,
+        onRun: () => handleDownloadActivePng()
+      },
+      {
         id: 'export-zip-dicomdir',
         category: 'Exportación',
         label: 'Exportar estudio completo (.zip + DICOMDIR anonimizado)',
         disabled: !hasStudy,
         onRun: () => openWeasisTools('zip')
+      },
+      {
+        id: 'dicom-tags',
+        category: 'Exportación',
+        label: 'Inspector de metadatos DICOM',
+        shortcut: 'Ctrl+I',
+        disabled: !hasStudy,
+        onRun: () => setTagsModalOpen(true)
       },
       {
         id: 'import-companions-cmd',
@@ -5190,6 +5574,27 @@ export function App() {
         onRun: () => newWindowFileInputRef.current?.click()
       },
       {
+        id: 'win-detach-view',
+        category: 'Ventanas',
+        label: 'Sacar vista o estudio fuera de la app (Multi-monitor)',
+        disabled: !hasStudy,
+        onRun: () => void handleDetachView(activeView)
+      },
+      {
+        id: 'fullscreen',
+        category: 'Ventanas',
+        label: 'Alternar pantalla completa',
+        shortcut: 'F11',
+        onRun: () => void handleToggleFullscreen()
+      },
+      {
+        id: 'toggle-focus',
+        category: 'Ventanas',
+        label: 'Modo visor protagonista (ocultar paneles laterales)',
+        shortcut: 'F',
+        onRun: () => handleToggleFocusMode()
+      },
+      {
         id: 'tile-1x2-cmd',
         category: 'Ventanas',
         label: 'Mosaico 1×2 (2 estudios simultáneos)',
@@ -5202,6 +5607,12 @@ export function App() {
         label: 'Subventanas flotantes arrastrables (MDI)',
         disabled: studyWindows.length === 0,
         onRun: () => handleWindowModeChange('floating')
+      },
+      {
+        id: 'clinic-anon',
+        category: 'Seguridad',
+        label: anonymize ? 'Desactivar anonimización PHI en pantalla' : 'Anonimizar datos del paciente (PHI)',
+        onRun: () => setAnonymize((v) => !v)
       },
       {
         id: 'security-hub',
@@ -5242,6 +5653,13 @@ export function App() {
         onRun: () => handleChangeLang(lang === 'es' ? 'en' : 'es')
       },
       {
+        id: 'help-full-catalog',
+        category: 'Ayuda',
+        label: 'Guía completa de funciones (¿Para qué sirve cada una?)',
+        shortcut: 'Shift+F1',
+        onRun: () => openHelpCatalog()
+      },
+      {
         id: 'onboarding',
         category: 'Ayuda',
         label: 'Guía rápida de inicio',
@@ -5252,11 +5670,26 @@ export function App() {
       lang,
       shortcuts,
       hasStudy,
+      cinePlaying,
+      loadedSeries.length,
+      activeView,
+      studyWindows.length,
+      anonymize,
       handleSaveCurrentToLibrary,
+      handleAutoWindow,
+      updatePrefs,
       handleEnable3D,
+      handleRemoveTable,
+      handleDownloadActivePng,
+      openWeasisTools,
+      handleDetachView,
+      handleToggleFullscreen,
+      handleToggleFocusMode,
+      handleWindowModeChange,
       openSecurityHub,
       handleLockSession,
-      handleChangeLang
+      handleChangeLang,
+      openHelpCatalog
     ]
   );
 
@@ -5343,6 +5776,8 @@ export function App() {
         menus={desktopMenus}
         studyLabel={studyTitleBarLabel}
         onQuickOpenCredits={() => openOptions('credits')}
+        onOpenSearch={() => setCommandPaletteOpen(true)}
+        onOpenHelpCatalog={() => openHelpCatalog()}
       />
 
       {/* ======= Compact Quick-Access Toolbar (Deduplicated) ======= */}
@@ -6415,14 +6850,34 @@ export function App() {
                     <ShieldCheck className="w-4 h-4 text-[#0E8A63] shrink-0" />
                     {t(lang, 'welcome.localNotice')}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setOnboardingOpen(true)}
-                    className="inline-flex items-center gap-1 text-xs text-[#24406F] hover:underline"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    {lang === 'en' ? 'Quick start guide' : 'Guía rápida'} · Ctrl+K
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => openHelpCatalog()}
+                      className="inline-flex items-center gap-1 font-medium text-[#24406F] hover:underline"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      {lang === 'en'
+                        ? 'All functions & uses guide'
+                        : 'Diccionario de funciones (¿Para qué sirve cada una?)'}
+                    </button>
+                    <span className="text-[#B8B4AA]">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setCommandPaletteOpen(true)}
+                      className="inline-flex items-center gap-1 text-[#3A3D45] hover:text-[#24406F] hover:underline"
+                    >
+                      Buscar función (Ctrl+K)
+                    </button>
+                    <span className="text-[#B8B4AA]">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setOnboardingOpen(true)}
+                      className="inline-flex items-center gap-1 text-[#6A6E78] hover:text-[#24406F] hover:underline"
+                    >
+                      {lang === 'en' ? 'Quick start' : 'Inicio rápido'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -7808,6 +8263,27 @@ export function App() {
             open={commandPaletteOpen}
             commands={paletteCommands}
             onClose={() => setCommandPaletteOpen(false)}
+            onOpenHelpFeature={(fid, q) => {
+              setCommandPaletteOpen(false);
+              openHelpCatalog(fid, q ?? '');
+            }}
+          />
+        </Suspense>
+      )}
+
+      {helpCatalogOpen && (
+        <Suspense fallback={null}>
+          <HelpCatalogModal
+            open={helpCatalogOpen}
+            hasStudy={hasStudy}
+            initialQuery={helpCatalogInitialQuery}
+            initialFeatureId={helpCatalogFeatureId}
+            actions={featureActions}
+            onClose={() => setHelpCatalogOpen(false)}
+            onOpenCommandSearch={() => {
+              setHelpCatalogOpen(false);
+              setCommandPaletteOpen(true);
+            }}
           />
         </Suspense>
       )}
@@ -7820,6 +8296,7 @@ export function App() {
             onClose={() => setOnboardingOpen(false)}
             onOpenFiles={() => fileInputRef.current?.click()}
             onOpenLibrary={() => setLibraryModalOpen(true)}
+            onOpenFullCatalog={() => openHelpCatalog()}
           />
         </Suspense>
       )}
@@ -7853,6 +8330,10 @@ export function App() {
             onResetPrefs={handleResetPrefs}
             onToggleFocusMode={handleToggleFocusMode}
             isFocusMode={isFocusMode}
+            onOpenFullCatalog={() => {
+              setOptionsModalOpen(false);
+              openHelpCatalog();
+            }}
             onClose={() => setOptionsModalOpen(false)}
           />
         </Suspense>

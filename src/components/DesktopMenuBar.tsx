@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, Scan } from 'lucide-react';
+import { BookOpen, Check, ChevronRight, Scan, Search } from 'lucide-react';
 
 export type MenuEntry =
   | { type: 'separator' }
@@ -33,6 +33,8 @@ interface DesktopMenuBarProps {
   menus: TopMenuGroup[];
   studyLabel: string;
   onQuickOpenCredits: () => void;
+  onOpenSearch?: () => void;
+  onOpenHelpCatalog?: () => void;
 }
 
 const MenuDropdownList: React.FC<{
@@ -156,7 +158,9 @@ const MenuDropdownList: React.FC<{
 const DesktopMenuBarInner: React.FC<DesktopMenuBarProps> = ({
   menus,
   studyLabel,
-  onQuickOpenCredits
+  onQuickOpenCredits,
+  onOpenSearch,
+  onOpenHelpCatalog
 }) => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -263,9 +267,34 @@ const DesktopMenuBarInner: React.FC<DesktopMenuBarProps> = ({
         })}
       </div>
 
-      {/* Quiet right-aligned active study title */}
-      <div className="hidden lg:flex items-center ml-auto pl-3 text-[13px] text-[#8A8C92] truncate max-w-[360px]">
-        <span className="truncate">{studyLabel}</span>
+      {/* Right-aligned quick discovery + active study title */}
+      <div className="flex items-center gap-1.5 ml-auto pl-2 shrink-0">
+        {onOpenSearch && (
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            title="Buscar cualquier función y para qué sirve (Ctrl+K)"
+            className="inline-flex items-center gap-1.5 px-2 h-[22px] rounded border border-[#D2CCBE]/85 bg-[#FBFAF6] hover:bg-[#E7E3D9] text-[12px] text-[#2A2D35] transition-colors whitespace-nowrap"
+          >
+            <Search className="w-3 h-3 text-[#24406F]" />
+            <span className="hidden sm:inline">Buscar función</span>
+            <kbd className="hidden md:inline font-mono text-[10.5px] text-[#6A6E78]">Ctrl+K</kbd>
+          </button>
+        )}
+        {onOpenHelpCatalog && (
+          <button
+            type="button"
+            onClick={onOpenHelpCatalog}
+            title="Diccionario completo de funciones: qué hace y para qué se usa cada una (Shift+F1)"
+            className="inline-flex items-center gap-1.5 px-2 h-[22px] rounded border border-[#24406F]/30 bg-[#24406F]/10 hover:bg-[#24406F]/18 text-[12px] font-medium text-[#24406F] transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-3 h-3" />
+            <span className="hidden sm:inline">Guía funciones</span>
+          </button>
+        )}
+        <div className="hidden lg:flex items-center pl-1.5 text-[13px] text-[#8A8C92] truncate max-w-[290px]">
+          <span className="truncate">{studyLabel}</span>
+        </div>
       </div>
     </div>
   );

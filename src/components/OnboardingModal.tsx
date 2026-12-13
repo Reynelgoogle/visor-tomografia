@@ -26,6 +26,7 @@ interface OnboardingModalProps {
   onClose: () => void;
   onOpenFiles: () => void;
   onOpenLibrary: () => void;
+  onOpenFullCatalog?: () => void;
 }
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({
@@ -33,7 +34,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   lang,
   onClose,
   onOpenFiles,
-  onOpenLibrary
+  onOpenLibrary,
+  onOpenFullCatalog
 }) => {
   const [dontShow, setDontShow] = useState(true);
   if (!open) return null;
@@ -140,7 +142,16 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             />
             {lang === 'en' ? 'Do not show again on startup' : 'No volver a mostrar al iniciar'}
           </label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenFullCatalog && (
+              <button
+                type="button"
+                onClick={() => finish(onOpenFullCatalog)}
+                className="rounded border border-[#24406F]/35 bg-[#24406F]/10 px-3 py-1.5 text-xs font-medium text-[#24406F] hover:bg-[#24406F]/18"
+              >
+                {lang === 'en' ? 'All functions & uses' : 'Todas las funciones y para qué sirven'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => finish(onOpenLibrary)}

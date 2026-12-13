@@ -59,6 +59,7 @@ interface OptionsModalProps {
   onResetPrefs: () => void;
   onToggleFocusMode: () => void;
   isFocusMode: boolean;
+  onOpenFullCatalog?: () => void;
   onClose: () => void;
 }
 
@@ -227,6 +228,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onResetPrefs,
   onToggleFocusMode,
   isFocusMode,
+  onOpenFullCatalog,
   onClose
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -861,11 +863,23 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
             {activeTab === 'guide' && (
               <div className="space-y-4 text-sm text-[#3A3D45] leading-relaxed">
-                <div>
-                  <h3 className="text-[15px] font-semibold text-[#191C24]">Guía rápida de uso</h3>
-                  <p className="text-sm text-[#6A6E78] mt-0.5">
-                    Flujo recomendado para abrir, explorar y reconstruir estudios DICOM.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-[15px] font-semibold text-[#191C24]">Guía rápida de uso</h3>
+                    <p className="text-sm text-[#6A6E78] mt-0.5">
+                      Flujo recomendado para abrir, explorar y reconstruir estudios DICOM.
+                    </p>
+                  </div>
+                  {onOpenFullCatalog && (
+                    <button
+                      type="button"
+                      onClick={onOpenFullCatalog}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#24406F] hover:bg-[#2E4F80] px-3 py-1.5 text-xs font-medium text-[#F7F4EC] transition-colors shrink-0"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Diccionario completo de funciones (con buscador)
+                    </button>
+                  )}
                 </div>
 
                 <ol className="space-y-3 border-t border-[#DEDAD0] pt-3 list-decimal list-inside">
